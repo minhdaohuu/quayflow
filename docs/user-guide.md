@@ -71,7 +71,7 @@ Start Claude as usual (`claude`) and run `/quay`. The first time, Quayflow asks 
 | Credential storage | Quayflow keeps a reusable copy of each login you register, in its vault (DPAPI on Windows, owner-only files on Linux and macOS) | `quayflow consent credential-storage on\|off` |
 | Terms | You confirm you are responsible for your provider's terms and your organization's rules | `quayflow consent terms on\|off` |
 
-Onboarding happens only in interactive sessions. A headless job (`claude -p`) never shows a prompt. Every group starts in **Suggest** mode.
+Onboarding happens only in interactive sessions. A headless job (`claude -p`) never shows a prompt. A new configuration's Default group starts in **Automatic**, approved (the welcome screen says so); groups you create start in **Suggest**.
 
 Quayflow creates one group, **Default**, which is empty at first.
 
