@@ -220,6 +220,8 @@ export function whatIf(s: StateView, g: GroupView, d: Draft): { text: string; to
   const targetsText = names.length ? `targets now: ${names.join(', ')}` : `no account is at ${gate}% or less now`
   if (myGroup(s) !== g.name || !liveId) return { text: `Targets need ${gate}% or less; ${targetsText}.` }
   const live = acct(liveId)
+  // As the engine: a live account outside the group is never moved by the group's rules.
+  if (!e.members.includes(liveId)) return { text: `${live?.label ?? 'The live account'} is not in this group after Save: the group does not move it; ${targetsText}.` }
   const lu = fresh5And7(live)
   if (lu.binding === undefined) return { text: `${live?.label ?? 'The live account'}: usage unknown, nothing is decided on it; ${targetsText}.` }
   const at = `${live!.label} at ${Math.round(lu.binding)}%`
@@ -230,11 +232,15 @@ export function whatIf(s: StateView, g: GroupView, d: Draft): { text: string; to
     const home = h ? `home ${h.label} (${Math.round(h.pct)}%)` : ''
     if (h) return { text: `${at}: ${e.mode === 'manual' ? act(home) : e.mode === 'automatic' ? `would return to ${home}` : `would suggest returning to ${home}`}.`, tone: 'warn' }
   }
-  // Weekly balancing never runs with a home account (`qf_policy` `balance`).
-  const balancing = e.home ? '' : ' (weekly balancing may still move it)'
-  if (lu.binding < e.threshold) return { text: `${at}, below ${e.threshold}%: stays${balancing}; ${targetsText}.` }
-  if (!targets.length) return { text: `${at} ≥ ${e.threshold}%, but ${targetsText}: stays.`, tone: 'warn' }
-  return { text: `${at} ≥ ${e.threshold}%: ${act(`${targets[0]!.label} (${Math.round(targets[0]!.pct)}%)`)}.`, tone: 'warn' }
+  // Weekly balancing never runs with a home account (`qf_policy` `balance`), nor in Manual.
+  const balancing = e.home || e.mode === 'manual' ? '' : ' (weekly balancing may still move it)'
+  // As the engine: the trigger is never above the hard limit, and a threshold switch goes only
+  // to an account below the live one.
+  const trigger = Math.min(e.threshold, s.tuning.hardLimitPct)
+  if (lu.binding < trigger) return { text: `${at}, below ${trigger}%: stays${balancing}; ${targetsText}.` }
+  const below = targets.filter(x => x.pct < lu.binding!)
+  if (!below.length) return { text: `${at} ≥ ${trigger}%, but no target is below it now: stays.`, tone: 'warn' }
+  return { text: `${at} ≥ ${trigger}%: ${act(`${below[0]!.label} (${Math.round(below[0]!.pct)}%)`)}.`, tone: 'warn' }
 }
 
 /** A row of choices, the chosen one filled: a segmented control drawn with Buttons. */
@@ -430,9 +436,10 @@ export async function saveDraft($: EngineInterface, c: Ctx, group: string): Prom
     const r = await run($, 'saving membership', () => actMembers($, group, d.add, d.remove, false))
     if (!r) return
     if (r.needsDisclosure) {
-      // Nothing was saved: the whole draft stays. After the approval the added accounts are
-      // members and drop out of it; the rest is saved with the next Save.
-      await setDisclosure($, { then: 'members', group, add: d.add, text: r.disclosure ?? '' })
+      // Nothing was saved: the whole draft stays. The approval saves the whole membership
+      // change (additions and removals), which then drops out of the draft; the rest is saved
+      // with the next Save.
+      await setDisclosure($, { then: 'members', group, add: d.add, remove: d.remove, text: r.disclosure ?? '' })
       go($, { tab: 'groups', sub: 'disclosure' })
       return
     }

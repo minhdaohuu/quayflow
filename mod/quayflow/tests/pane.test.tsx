@@ -196,6 +196,33 @@ describe('groups', () => {
     expect(w.bodies('/v1/groups/members').map(b => b.acceptDisclosure)).toEqual([false, true])
     await ui.unmount()
   })
+
+  test('mixed identities: the approval saves the removals of the draft too, and never names a leaving account', async ($, on) => {
+    const w = world(on, {
+      state: MIXED,
+      routes: {
+        '/v1/groups/members': (b: Record<string, unknown>) =>
+          b.acceptDisclosure ? { ok: true } : { ok: false, needsDisclosure: true, disclosure: 'Group "Default" would mix two organizations.' },
+      },
+    })
+    await start($, w, true)
+    await quay($, '')
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await ui.press({ key: 'tab:groups' })
+    await ui.press({ key: 'grp:Default' })
+    await ui.press({ key: 'gm-add:c3c3c3c3c3c3' })
+    await ui.press({ key: 'gm-rm:b2b2b2b2b2b2' })
+    await ui.press({ key: 'gd-save' })
+    expect(await ui.find({ type: 'Text', text: /^Approve work \(.*\), client \(organization\) in Default\?$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /personal \(personal\)/ })).toBeUndefined()
+    await ui.press({ key: 'dc:approve' })
+    await ui.press({ key: 'dc-approve' })
+    expect(w.bodies('/v1/groups/members')).toEqual([
+      { group: 'Default', add: ['c3c3c3c3c3c3'], remove: ['b2b2b2b2b2b2'], acceptDisclosure: false },
+      { group: 'Default', add: ['c3c3c3c3c3c3'], remove: ['b2b2b2b2b2b2'], acceptDisclosure: true },
+    ])
+    await ui.unmount()
+  })
 })
 
 describe('group editor: a draft with a what-if, saved in one step', () => {
@@ -269,6 +296,19 @@ describe('group editor: a draft with a what-if, saved in one step', () => {
     await ui.press({ key: 'gm-rm:b2b2b2b2b2b2' })
     await ui.press({ key: 'gd-save' })
     expect(w.bodies('/v1/groups/members')).toEqual([{ group: 'Default', add: [], remove: ['b2b2b2b2b2b2'], acceptDisclosure: false }])
+    await ui.unmount()
+  })
+
+  test('What if: a draft that removes the live account says the group no longer moves it', async ($, on) => {
+    const w = world(on)
+    await start($, w, true)
+    await quay($, '')
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await ui.press({ key: 'tab:groups' })
+    await ui.press({ key: 'grp:Default' })
+    await ui.press({ key: 'gm-rm:a1a1a1a1a1a1' })
+    expect(await ui.find({ type: 'Text', text: /work is not in this group after Save: the group does not move it/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /would switch now|would suggest/ })).toBeUndefined()
     await ui.unmount()
   })
 })

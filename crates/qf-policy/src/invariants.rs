@@ -103,7 +103,10 @@ fn generate(seed: u64) -> World {
             if !r.chance(70) {
                 continue;
             }
-            let pct = r.pick(&[0.0, 20.0, 60.0, 74.0, 76.0, 84.0, 86.0, 98.0, 99.0, 100.0]);
+            // 80, 85 and 95 sit exactly on generated thresholds (margin 0 corners).
+            let pct = r.pick(&[
+                0.0, 20.0, 60.0, 74.0, 76.0, 80.0, 84.0, 85.0, 86.0, 95.0, 98.0, 99.0, 100.0,
+            ]);
             let resets_at = match r.below(8) {
                 0 => None,
                 1 => Some(NOW - r.below(120) as i64 * MIN),
@@ -123,6 +126,7 @@ fn generate(seed: u64) -> World {
             ts,
             windows,
             source: "engine".into(),
+            carried_since: None,
         });
     }
     let live = if r.chance(90) { Some(r.pick(&ids)) } else { None };
@@ -245,6 +249,17 @@ fn check(seed: u64) -> Result<(), String> {
                     if tw >= lw.pct {
                         return Err(format!(
                             "threshold switch to {tw:.0}%, not below the live {:.0}%",
+                            lw.pct
+                        ));
+                    }
+                }
+                // A move from below the trigger (return home, weekly balance) lands below it
+                // too: a target at or above it is moved away at the next cooldown, then back.
+                Proactive::Switch { to, .. } if lw.pct < trigger => {
+                    let tw = ctx.fresh_binding(&to).map(|(_, w)| w.pct).unwrap_or(f64::INFINITY);
+                    if tw >= trigger {
+                        return Err(format!(
+                            "switch from {:.0}% below the trigger to {tw:.0}%, at or above {trigger:.0}%",
                             lw.pct
                         ));
                     }

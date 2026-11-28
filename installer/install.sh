@@ -106,11 +106,15 @@ if [ "$UNINSTALL" = 1 ]; then
     [ "$YES" = 1 ] && set -- "$@" --yes
     # Piped into sh (`curl ... | sh -s -- --uninstall`), standard input is this script: the
     # question is asked on the terminal instead. The terminal is tried in a subshell: dash
-    # exits at once when a redirection on a special builtin (`: </dev/tty`) fails.
-    if [ "$YES" = 0 ] && (exec </dev/tty) 2>/dev/null; then
+    # exits at once when a redirection on a special builtin (`: </dev/tty`) fails. Without a
+    # terminal (cron, CI, ssh host cmd) there is no one to answer, so --yes is required; the
+    # child never reads this script as its answer.
+    if [ "$YES" = 1 ]; then
+      "$EXE" "$@" </dev/null || die "quayflow uninstall failed (exit $?). Nothing else was changed by this script."
+    elif (exec </dev/tty) 2>/dev/null; then
       "$EXE" "$@" </dev/tty || die "quayflow uninstall failed (exit $?). Nothing else was changed by this script."
     else
-      "$EXE" "$@" || die "quayflow uninstall failed (exit $?). Nothing else was changed by this script."
+      die "No terminal to confirm the uninstall; run again with --yes. Nothing was changed."
     fi
   else
     warn "quayflow not found at $EXE; removing the plugin and link only."

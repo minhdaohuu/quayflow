@@ -1352,6 +1352,7 @@ impl Engine {
                 ts: now_ms(),
                 windows,
                 source: "session".into(),
+                carried_since: None,
             },
             carry_ms,
         );
@@ -1696,13 +1697,16 @@ fn capitalize(s: &str) -> String {
 /// Keep one observation per account; a session view overrides the windows it carries
 /// and keeps the engine's per-model windows.
 /// Merges a session's reading, which may carry only some windows: a window it lacks is carried
-/// over from the previous reading only while that reading is at most `carry_ms` old, because
-/// the merged reading takes the new time. Older windows are dropped, never re-dated (stale is
-/// never shown as current).
+/// over from the previous reading only while the reading it was read in is at most `carry_ms`
+/// old, because the merged reading takes the new time. The age counts from when the window was
+/// read (`carried_since`), not from the last report, so a chain of reports never keeps an old
+/// window alive. Older windows are dropped, never re-dated (stale is never shown as current).
 pub fn merge_session_observation(list: &mut Vec<Observation>, o: Observation, carry_ms: i64) {
     if let Some(existing) = list.iter_mut().find(|x| x.account == o.account) {
-        if o.ts - existing.ts > carry_ms || existing.dated_ahead(o.ts) {
+        let read_at = existing.carried_since.map_or(existing.ts, |c| c.min(existing.ts));
+        if o.ts - read_at > carry_ms || existing.dated_ahead(o.ts) {
             existing.windows.clear();
+            existing.carried_since = None;
         }
     }
     merge_observation(list, o, true)
@@ -1712,11 +1716,16 @@ pub fn merge_observation(list: &mut Vec<Observation>, o: Observation, partial: b
     match list.iter_mut().find(|x| x.account == o.account) {
         Some(existing) if partial => {
             let mut windows = o.windows.clone();
+            let mut carried = false;
             for w in &existing.windows {
                 if !windows.iter().any(|n| n.key == w.key) {
                     windows.push(w.clone());
+                    carried = true;
                 }
             }
+            // The oldest reading a carried window comes from, kept across later merges.
+            existing.carried_since =
+                carried.then(|| existing.carried_since.map_or(existing.ts, |c| c.min(existing.ts)));
             existing.windows = windows;
             existing.ts = o.ts;
             existing.source = o.source;

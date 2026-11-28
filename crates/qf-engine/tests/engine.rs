@@ -107,6 +107,7 @@ fn set_obs(e: &Shared, uuid: &str, pct: f64, resets_in_ms: Option<i64>) {
                 resets_at: resets_in_ms.map(|d| now + d),
             }],
             source: "engine".into(),
+            carried_since: None,
         },
         false,
     );
@@ -1804,6 +1805,7 @@ fn set_week(e: &Shared, uuid: &str, five: f64, seven: f64, week_resets_in_h: i64
                 },
             ],
             source: "engine".into(),
+            carried_since: None,
         },
         false,
     );
@@ -2215,12 +2217,14 @@ fn a_partial_session_reading_never_re_dates_an_old_window() {
         ts: now - 2 * 3_600_000,
         windows: vec![win("5h", 10.0), win("7d:Opus", 70.0)],
         source: "engine".into(),
+        carried_since: None,
     }];
     let session = |p: f64, ts: i64| Observation {
         account: acct.clone(),
         ts,
         windows: vec![win("5h", p)],
         source: "session".into(),
+        carried_since: None,
     };
     qf_engine::core::merge_session_observation(&mut list, session(20.0, now), 300_000);
     assert_eq!(
@@ -2232,6 +2236,66 @@ fn a_partial_session_reading_never_re_dates_an_old_window() {
     list[0].ts = now - 60_000;
     qf_engine::core::merge_session_observation(&mut list, session(25.0, now), 300_000);
     assert!(list[0].windows.iter().any(|w| w.key == "7d"));
+}
+
+#[test]
+fn a_chain_of_session_readings_never_keeps_an_old_window_alive() {
+    // The engine read 7d:Opus once; then only sessions report (5h), every 2 minutes, each
+    // less than the carry limit after the last. 7d:Opus goes once it is older than the limit.
+    let now = time::now_ms();
+    let acct = id("uuid-org");
+    let win = |k: &str, p: f64| Window {
+        key: k.into(),
+        pct: p,
+        resets_at: None,
+    };
+    let mut list = vec![Observation {
+        account: acct.clone(),
+        ts: now - 600_000,
+        windows: vec![win("5h", 10.0), win("7d:Opus", 70.0)],
+        source: "engine".into(),
+        carried_since: None,
+    }];
+    let session = |p: f64, ts: i64| Observation {
+        account: acct.clone(),
+        ts,
+        windows: vec![win("5h", p)],
+        source: "session".into(),
+        carried_since: None,
+    };
+    let has_opus = |l: &[Observation]| l[0].windows.iter().any(|w| w.key == "7d:Opus");
+    qf_engine::core::merge_session_observation(&mut list, session(20.0, now - 480_000), 300_000);
+    assert!(
+        has_opus(&list),
+        "2 minutes after the engine's reading, 7d:Opus is carried"
+    );
+    assert_eq!(list[0].carried_since, Some(now - 600_000));
+    qf_engine::core::merge_session_observation(&mut list, session(21.0, now - 360_000), 300_000);
+    assert!(has_opus(&list), "4 minutes after, still within the limit");
+    for t in [now - 240_000, now - 120_000, now] {
+        qf_engine::core::merge_session_observation(&mut list, session(22.0, t), 300_000);
+        assert!(
+            !has_opus(&list),
+            "past the limit from when it was read, 7d:Opus is gone"
+        );
+    }
+    assert_eq!(list[0].ts, now);
+    assert_eq!(list[0].carried_since, None);
+    // The engine's next full reading starts over.
+    qf_engine::core::merge_observation(
+        &mut list,
+        Observation {
+            account: acct.clone(),
+            ts: now,
+            windows: vec![win("5h", 22.0), win("7d:Opus", 90.0)],
+            source: "engine".into(),
+            carried_since: None,
+        },
+        false,
+    );
+    qf_engine::core::merge_session_observation(&mut list, session(23.0, now + 60_000), 300_000);
+    assert!(has_opus(&list));
+    assert_eq!(list[0].carried_since, Some(now));
 }
 
 #[test]

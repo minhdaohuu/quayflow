@@ -146,6 +146,7 @@ pub fn parse_usage(account: &AccountId, now: i64, v: &serde_json::Value) -> Resu
         ts: now,
         windows,
         source: "engine".into(),
+        carried_since: None,
     })
 }
 

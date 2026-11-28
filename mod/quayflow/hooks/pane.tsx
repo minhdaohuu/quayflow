@@ -698,7 +698,9 @@ function Disclosure($: EngineInterface, c: Ctx): JSX.Element {
   const s = c.s!
   if (!d) return Line(c, 'No pending disclosure.')
   const g = s.groups.find(x => x.name === d.group)
-  const members = g?.accounts ?? []
+  // The group as it would be: accounts the change takes out are not part of what is approved.
+  const leaving = d.then === 'members' ? (d.remove ?? []) : []
+  const members = (g?.accounts ?? []).filter(id => !leaving.includes(id))
   const joiningIds =
     d.then === 'members' ? (d.add ?? []) : d.then === 'register' ? [myEnv(s)?.live.account ?? ''] : [c.signin?.status.identity?.account ?? '']
   const live = useRead<IdentityView>($, c, 'identity', `env:${myEnv(s)?.id ?? '?'}:${myEnv(s)?.live.account ?? ''}`, () => actIdentity($, { env: myEnv(s)?.id }))
@@ -758,12 +760,12 @@ async function approveDisclosure($: EngineInterface, c: Ctx): Promise<void> {
     await afterConfirm($, c, d.label ?? '', d.group, r.message ?? undefined)
     return
   }
-  const r = await run($, doing, () => actMembers($, d.group, d.add ?? [], [], true), r =>
-    r.ok ? `Accounts added to "${d.group}"; the disclosure acceptance is recorded with it. Any other edits in the group editor still need Save.` : (r.message ?? 'Refused.'),
+  const r = await run($, doing, () => actMembers($, d.group, d.add ?? [], d.remove ?? [], true), r =>
+    r.ok ? `Members of "${d.group}" saved; the disclosure acceptance is recorded with it. Any other edits in the group editor still need Save.` : (r.message ?? 'Refused.'),
   )
   if (r?.ok) {
-    // The added accounts are members now: their draft keys say nothing any more.
-    await clearFormKeys($, (d.add ?? []).map(id => `gd:${d.group}:add:${id}`))
+    // The membership change is saved: its draft keys say nothing any more.
+    await clearFormKeys($, [...(d.add ?? []).map(id => `gd:${d.group}:add:${id}`), ...(d.remove ?? []).map(id => `gd:${d.group}:rm:${id}`)])
     await dropDisclosure($, { tab: 'groups', sub: 'group', arg: d.group })
   }
 }

@@ -423,11 +423,19 @@ pub fn proactive(ctx: &Ctx) -> Proactive {
         ));
     }
 
+    // The switch point never lies above the hard limit (threshold 100 with hard limit 99, or a
+    // lowered hard limit): an account the configuration counts as at its limit is moved.
+    let trigger = threshold.min(ctx.tuning.hard_limit_pct);
+    // A move made while the live account is below the trigger (return home, weekly balance)
+    // goes only to an account strictly below the trigger: with margin 0 an account exactly at
+    // the threshold would be moved away again at the next cooldown, and back, and so on.
+    let target_max = (threshold - margin).min(trigger - 0.0001);
+
     // Return home first: the Preferred account has room again.
     if let Some(home) = effective_home(&ctx.governing) {
         if home != live && ctx.permitted(home).is_ok() {
             if let Ok((ho, hw)) = ctx.fresh_binding(home) {
-                if hw.pct <= threshold - margin && hw.pct < ctx.tuning.hard_limit_pct {
+                if hw.pct <= target_max && hw.pct < ctx.tuning.hard_limit_pct {
                     if let Some(left) = cooldown_left {
                         return Proactive::None(format!("return home waits for cooldown ({} s)", left / 1000));
                     }
@@ -447,9 +455,6 @@ pub fn proactive(ctx: &Ctx) -> Proactive {
         }
     }
 
-    // The switch point never lies above the hard limit (threshold 100 with hard limit 99, or a
-    // lowered hard limit): an account the configuration counts as at its limit is moved.
-    let trigger = threshold.min(ctx.tuning.hard_limit_pct);
     if live_w.pct < trigger {
         let below = format!(
             "{live_label} at {:.0}% {} ({} old), below {trigger:.0}%",
@@ -457,7 +462,7 @@ pub fn proactive(ctx: &Ctx) -> Proactive {
             qf_model::window_name(&live_w.key),
             fmt_age(live_obs.age_ms(ctx.now) / 1000)
         );
-        return balance(ctx, live_obs, live_label, threshold - margin, cooldown_left, below);
+        return balance(ctx, live_obs, live_label, target_max, cooldown_left, below);
     }
     if let Some(left) = cooldown_left {
         return Proactive::None(format!(

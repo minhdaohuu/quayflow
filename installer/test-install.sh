@@ -46,6 +46,8 @@ case "${1:-}" in
   start) if alive; then echo '{"state":"running"}'; exit 0; fi
          [ "${2:-}" = --if-consented ] || rm -f "$root/engine.stopped"
          s=${QF_FAKE_START_STATE:-started}; echo "{\"state\":\"$s\",\"pid\":4242}"; [ "$s" != failed ] ;;
+  uninstall) # As the real one: without --yes it asks on stdin and stops unless the answer is y.
+             case " $* " in *' --yes '*) ;; *) read -r a || a=""; [ "$a" = y ] || exit 1 ;; esac ;;
 esac
 exit 0
 EOF
@@ -269,12 +271,16 @@ check "$([ $CODE = 0 ] && [ -L "$HOME/.local/bin/quayflow" ]; echo $?)" 'uninsta
 rm -f "$HOME/.local/bin/quayflow"
 OUT=$(PATH="$NOGH:$SYS" sh "$INSTALLER" --version bogus --yes 2>&1); CODE=$?
 check "$([ $CODE != 0 ] && printf '%s' "$OUT" | grep -q 'Not a release version'; echo $?)" 'invalid --version refused before any download' "$OUT"
-# Without a controlling terminal (cron, CI, ssh host cmd): uninstall without --yes runs, under
-# dash too, instead of dying silently; the consent question says to use --yes.
+# Without a controlling terminal (cron, CI, ssh host cmd): uninstall without --yes stops and
+# says to use --yes, under dash too, without running the uninstall; with --yes it runs and the
+# child does not read the script as its answer. The consent question says to use --yes.
 notty() { python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@" </dev/null; }
 ln -sfn "$EXE" "$HOME/.local/bin/quayflow"; rm -f "$QF_FAKE_LOG"
 OUT=$(PATH="$NOGH:$SYS" notty "$QF_SH" "$INSTALLER" --uninstall 2>&1); CODE=$?
-check "$([ $CODE = 0 ] && LOGL | grep -qx 'uninstall'; echo $?)" "uninstall without a terminal runs ($QF_SH)" "code $CODE: $OUT"
+check "$([ $CODE != 0 ] && printf '%s' "$OUT" | grep -q 'run again with --yes' && ! LOGL | grep -q '^uninstall'; echo $?)" "no terminal: uninstall asks for --yes and changes nothing ($QF_SH)" "code $CODE: $OUT"
+ln -sfn "$EXE" "$HOME/.local/bin/quayflow"; rm -f "$QF_FAKE_LOG"
+OUT=$(PATH="$NOGH:$SYS" notty "$QF_SH" "$INSTALLER" --uninstall --yes 2>&1); CODE=$?
+check "$([ $CODE = 0 ] && LOGL | grep -qx 'uninstall --yes'; echo $?)" "no terminal: uninstall --yes runs ($QF_SH)" "code $CODE: $OUT"
 OUT=$(PATH="$NOGH:$SYS" notty "$QF_SH" "$INSTALLER" --source "$ASSETS" --no-plugin --skip-attestation 2>&1); CODE=$?
 check "$([ $CODE != 0 ] && printf '%s' "$OUT" | grep -q 'run again with --yes'; echo $?)" "no terminal: consent asks for --yes ($QF_SH)" "code $CODE: $OUT"
 rm -f "$HOME/.local/bin/quayflow"

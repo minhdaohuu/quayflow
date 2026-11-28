@@ -486,9 +486,10 @@ export type QuaySignin = { status: SigninStatus; label: string; group: string; r
 export type QuayDisclosure = {
   group: string
   text: string
-  /** `members`: add `add` to the group; `register`: register the live login as `label`; `confirm`: save sign-in `signinId` as `label`. */
+  /** `members`: add `add` to the group and take `remove` out of it; `register`: register the live login as `label`; `confirm`: save sign-in `signinId` as `label`. */
   then: 'members' | 'register' | 'confirm'
   add?: string[]
+  remove?: string[]
   label?: string
   signinId?: string
 }

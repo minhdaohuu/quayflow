@@ -34,6 +34,7 @@ fn obs(id: &str, age_min: i64, windows: &[(&str, f64, Option<i64>)]) -> Observat
             })
             .collect(),
         source: "engine".into(),
+        carried_since: None,
     }
 }
 
@@ -723,6 +724,33 @@ fn margin_zero_never_moves_to_an_account_at_the_same_level() {
     assert_eq!(switch_to(&proactive(&w.ctx())), None);
     w.obs[1] = obs("b", 1, &[("5h", 84.0, None)]);
     assert_eq!(switch_to(&proactive(&w.ctx())), Some("b"));
+}
+
+#[test]
+fn margin_zero_never_balances_or_returns_home_to_an_account_at_the_threshold() {
+    // Threshold 85, margin 0. b is exactly at 85: moving there from below the threshold would
+    // be moved back at the next cooldown, and so on.
+    let mut w = balanced_world();
+    w.groups[0].threshold = 85.0;
+    w.groups[0].margin = 0.0;
+    w.obs[1] = obs("b", 5, &[("5h", 85.0, Some(NOW + HOUR)), ("7d", 10.0, Some(NOW + DAY))]);
+    assert_eq!(switch_to(&proactive(&w.ctx())), None, "no weekly balance to b at 85%");
+    w.obs[1] = obs("b", 5, &[("5h", 84.0, Some(NOW + HOUR)), ("7d", 10.0, Some(NOW + DAY))]);
+    assert_eq!(
+        switch_to(&proactive(&w.ctx())),
+        Some("b"),
+        "below the threshold it balances"
+    );
+    // Return home: home b exactly at the threshold, live a below it.
+    w.groups[0].preferred = Some(AccountId("b".into()));
+    w.obs[1] = obs("b", 5, &[("5h", 85.0, None)]);
+    w.obs[0] = obs("a", 0, &[("5h", 20.0, None)]);
+    assert_eq!(switch_to(&proactive(&w.ctx())), None, "no return home to b at 85%");
+    w.obs[1] = obs("b", 5, &[("5h", 84.0, None)]);
+    assert!(matches!(
+        proactive(&w.ctx()),
+        Proactive::Switch { return_home: true, .. }
+    ));
 }
 
 #[test]

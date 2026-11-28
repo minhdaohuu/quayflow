@@ -128,6 +128,11 @@ pub struct Observation {
     /// "engine" (usage endpoint) or "session" (rate limits seen by a client).
     #[serde(default = "default_source")]
     pub source: String,
+    /// Some windows were carried over from an earlier reading (a session report lacked them):
+    /// the time of the oldest reading they come from. `None`: every window was read at `ts`.
+    /// A carried window is never re-dated by later reports: it is dropped once this is too old.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried_since: Option<i64>,
 }
 
 fn default_source() -> String {
@@ -487,6 +492,7 @@ mod tests {
                 },
             ],
             source: "engine".into(),
+            carried_since: None,
         };
         assert_eq!(o.binding().unwrap().key, "7d:Opus");
         assert_eq!(o.binding_for(Some("claude-sonnet-5-5")).unwrap().key, "7d");
