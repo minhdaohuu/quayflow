@@ -129,6 +129,8 @@ export type Tuning = {
   logRetentionDays: number
   logMaxMb: number
   concurrentWindowS: number
+  /** A weekly-balance switch waits until the environment has been idle this long (0.5.0 engines send it). */
+  balanceIdleS?: number
 }
 
 export type Consents = {

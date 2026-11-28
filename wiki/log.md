@@ -21,3 +21,7 @@ mode and soonest rule, `load_config` clamps, the CI jobs. `facts/claude-code.md`
 The low findings the pages cite now have a record (`raw/reviews/2026-11-28-pre-0.5.0-low-findings.md`).
 Real-login results stay in `docs/acceptance.md` (no copy in `raw/`). Found and fixed in `docs/user-guide.md`:
 "Every group starts in Suggest" (the Default group of a new configuration starts in Automatic, approved).
+
+## [2026-11-28] ingest | weekly balance waits for idle sessions
+Recorded `raw/decisions/2026-11-28-balance-idle-wait.md` (simulation evidence, the 5-minute idle wait; replaces "no idle
+wait" for the balancing trigger). Pages: weekly-balancing, switching.

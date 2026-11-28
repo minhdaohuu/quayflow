@@ -161,6 +161,10 @@ pub struct Tuning {
     pub log_max_mb: u64,
     /// A concurrent failure within this window retries on the account already switched to.
     pub concurrent_window_s: u64,
+    /// A weekly-balance switch waits until the environment has been idle this long: no session
+    /// seen busy and no request. Claude's prompt cache has expired by then, so the switch costs
+    /// nothing a pause had not already cost. Threshold switches and recovery do not wait.
+    pub balance_idle_s: u64,
 }
 
 impl Default for Tuning {
@@ -181,6 +185,7 @@ impl Default for Tuning {
             log_retention_days: 7,
             log_max_mb: 20,
             concurrent_window_s: 30,
+            balance_idle_s: 300,
         }
     }
 }
@@ -418,6 +423,9 @@ impl Config {
         }
         if !(5..=1440).contains(&t.pin_minutes) {
             return Err("pinMinutes must be 5-1440".into());
+        }
+        if t.balance_idle_s > 3600 {
+            return Err("balanceIdleS must be 0-3600".into());
         }
         if t.lock_wait_s == 0 || t.lock_wait_s > 60 {
             return Err("lockWaitS must be 1-60".into());

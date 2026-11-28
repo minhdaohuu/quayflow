@@ -58,6 +58,10 @@ pub struct EnvState {
     /// while `.claude.json` names another. No token is stored from this environment under the
     /// account `.claude.json` names, and the account counts as live here.
     pub mixed: Option<AccountId>,
+    /// Last time this environment was seen in use: a session busy at a refresh, or a request
+    /// reported by the Mod. A weekly-balance switch waits until it is `balanceIdleS` old.
+    /// In memory only: it starts at the engine's start, so after a restart the wait is full.
+    pub active_at: i64,
 }
 
 impl EnvState {
@@ -92,6 +96,7 @@ impl EnvState {
             lane_canary: false,
             hold: None,
             mixed: None,
+            active_at: now_ms(),
         }
     }
 
@@ -566,8 +571,9 @@ impl Engine {
 
     pub fn ctx<'a>(inner: &'a Inner, env: &EnvId, model: Option<&'a str>) -> Option<qf_policy::Ctx<'a>> {
         let st = inner.envs.get(env)?;
+        let now = now_ms();
         Some(qf_policy::Ctx {
-            now: now_ms(),
+            now,
             accounts: &inner.config.accounts,
             governing: Engine::governing(inner, env),
             sessions: &st.sessions,
@@ -580,6 +586,7 @@ impl Engine {
             last_proactive_switch: st.last_proactive,
             model,
             busy_transition: st.blocking_transition(),
+            idle_ms: now.saturating_sub(st.active_at).max(0),
         })
     }
 
@@ -707,6 +714,9 @@ impl Engine {
                 a.at = Some(now_ms());
                 a.last_request_account = None;
             }
+        }
+        if sessions.iter().any(|s| s.is_busy()) {
+            st.active_at = now_ms();
         }
         st.sessions = sessions;
         if let Some(m) = managed {

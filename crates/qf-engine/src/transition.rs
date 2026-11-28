@@ -558,6 +558,10 @@ impl Engine {
             inner.progressed.insert(r.session_id.clone(), true);
         }
         let env = self.env_of_session(&inner, &r.session_id);
+        // A request means the prompt cache is warm: a weekly-balance switch waits.
+        if let Some(st) = inner.envs.get_mut(&env) {
+            st.active_at = now_ms();
+        }
         let pending = inner
             .envs
             .get(&env)

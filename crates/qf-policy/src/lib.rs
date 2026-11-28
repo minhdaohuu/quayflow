@@ -28,6 +28,9 @@ pub struct Ctx<'a> {
     pub model: Option<&'a str>,
     /// Another operation (transition) is pending in the environment.
     pub busy_transition: bool,
+    /// How long the environment has been idle (no busy session, no request), in ms.
+    /// A weekly-balance switch waits until it reaches `tuning.balance_idle_s`.
+    pub idle_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -536,6 +539,15 @@ fn balance(
         return Proactive::None(format!(
             "{below}; weekly balance would move to {to_label}, cooldown {} s after the last switch",
             left / 1000
+        ));
+    }
+    // Balancing is never urgent: switching while sessions are working throws away their
+    // prompt cache. Wait until the cache has expired on its own.
+    let idle_needed = ctx.tuning.balance_idle_s as i64 * 1000;
+    if ctx.idle_ms < idle_needed {
+        return Proactive::None(format!(
+            "{below}; weekly balance would move to {to_label} once this environment has been idle {}",
+            fmt_span(idle_needed)
         ));
     }
     let week = |o: &Observation| {

@@ -112,7 +112,7 @@ try {
     $cfg = Get-Content -Raw $cp | ConvertFrom-Json
     $cfg.tuning.livePollS = 1; $cfg.tuning.idlePollS = 1; $cfg.tuning.cooldownS = 3
     $cfg.tuning.liveFreshS = 8; $cfg.tuning.idleFreshS = 8; $cfg.tuning.backoffMaxS = 30
-    $cfg.tuning.concurrentWindowS = 5
+    $cfg.tuning.concurrentWindowS = 5; $cfg.tuning | Add-Member -Force balanceIdleS 3
     $cfg | ConvertTo-Json -Depth 20 | Set-Content $cp
 
     Set-Login 'uuid-a' $TA

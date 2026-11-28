@@ -54,6 +54,7 @@ struct World {
     live: AccountId,
     pin: Option<Pin>,
     last: Option<i64>,
+    idle_ms: i64,
 }
 
 impl World {
@@ -72,6 +73,7 @@ impl World {
             live: AccountId("a".into()),
             pin: None,
             last: None,
+            idle_ms: 3_600_000,
         }
     }
     fn ctx(&self) -> Ctx<'_> {
@@ -89,6 +91,7 @@ impl World {
             last_proactive_switch: self.last,
             model: None,
             busy_transition: false,
+            idle_ms: self.idle_ms,
         }
     }
 }
@@ -539,6 +542,32 @@ fn balance_respects_cooldown_home_and_unknown_data() {
     let mut w = balanced_world();
     w.obs[1].windows[0].pct = 80.0;
     assert_eq!(switch_to(&proactive(&w.ctx())), None);
+}
+
+#[test]
+fn balance_waits_until_the_environment_is_idle_but_a_threshold_switch_does_not() {
+    let mut w = balanced_world();
+    for idle in [0, 4 * MIN, 5 * MIN - 1] {
+        w.idle_ms = idle;
+        match proactive(&w.ctx()) {
+            Proactive::None(why) => assert!(
+                why.contains("weekly balance would move to b once this environment has been idle"),
+                "{why}"
+            ),
+            p => panic!("idle {idle}: {p:?}"),
+        }
+    }
+    w.idle_ms = 5 * MIN;
+    assert_eq!(switch_to(&proactive(&w.ctx())), Some("b"));
+    // balanceIdleS 0 balances at once.
+    w.idle_ms = 0;
+    w.tuning.balance_idle_s = 0;
+    assert_eq!(switch_to(&proactive(&w.ctx())), Some("b"));
+    // At the threshold the switch is due now, busy or not.
+    let mut w = balanced_world();
+    w.idle_ms = 0;
+    w.obs[0].windows[0].pct = 90.0;
+    assert_eq!(switch_to(&proactive(&w.ctx())), Some("b"));
 }
 
 #[test]

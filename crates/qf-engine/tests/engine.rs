@@ -1811,10 +1811,16 @@ fn set_week(e: &Shared, uuid: &str, five: f64, seven: f64, week_resets_in_h: i64
     );
 }
 
+/// Mark the environment idle for `ms`, as if nothing had run there since.
+fn idle_for(e: &Shared, ms: i64) {
+    e.lock().envs.get_mut(&EnvId::default_env()).unwrap().active_at = time::now_ms() - ms;
+}
+
 #[test]
 fn weekly_balance_below_the_threshold_suggests_then_switches() {
     let w = world();
     let e = engine_with_accounts(&w);
+    idle_for(&e, 3_600_000);
     // org (live): 30% 5h, 40% of its week left for 5 days. personal: 70% left for 2 days.
     set_mode(&e, "suggest");
     set_week(&e, "uuid-org", 30.0, 60.0, 120);
@@ -1879,6 +1885,77 @@ fn weekly_balance_below_the_threshold_suggests_then_switches() {
     assert!(e.state_view(None, None).envs[0]
         .decision
         .ends_with("weekly use is balanced"));
+}
+
+#[test]
+fn weekly_balance_waits_for_a_busy_session_a_request_and_a_restart() {
+    let w = world();
+    let e = engine_with_accounts(&w);
+    set_mode(&e, "automatic");
+    let waits = |e: &Shared| {
+        let st = e.state_view(None, None);
+        assert!(
+            st.envs[0]
+                .decision
+                .contains("weekly balance would move to personal once this environment has been idle"),
+            "{}",
+            st.envs[0].decision
+        );
+        assert_eq!(live(&w.env).as_deref(), Some("uuid-org"), "switched while in use");
+    };
+    let week = |e: &Shared| {
+        set_week(e, "uuid-org", 30.0, 60.0, 120);
+        set_week(e, "uuid-personal", 0.0, 30.0, 48);
+    };
+    // Just started: the engine cannot know how long it was idle, so it waits the full time.
+    week(&e);
+    e.tick();
+    waits(&e);
+
+    // A session seen busy at the tick resets the wait.
+    idle_for(&e, 3_600_000);
+    session_file(&w.env, SID, "C:\\proj", "busy");
+    week(&e);
+    e.tick();
+    waits(&e);
+
+    // A request reported by the Mod resets it too, even with the session shown idle.
+    session_file(&w.env, SID, "C:\\proj", "idle");
+    idle_for(&e, 3_600_000);
+    e.step(&StepReport {
+        session_id: SID.into(),
+        ok: true,
+        ..Default::default()
+    });
+    week(&e);
+    e.tick();
+    waits(&e);
+
+    // After a restart the wait starts again (the idle time is in memory only).
+    idle_for(&e, 3_600_000);
+    let e = restart(&w, e);
+    set_mode(&e, "automatic");
+    week(&e);
+    e.tick();
+    waits(&e);
+
+    // Idle long enough: it balances.
+    idle_for(&e, 5 * 60_000 + 1_000);
+    week(&e);
+    e.tick();
+    let done = |e: &Shared| {
+        let inner = e.lock();
+        let st = &inner.envs[&EnvId::default_env()];
+        !st.blocking_transition() && st.last_proactive.is_some()
+    };
+    for _ in 0..100 {
+        if done(&e) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(done(&e), "the switch did not finish");
+    assert_eq!(live(&w.env).as_deref(), Some("uuid-personal"));
 }
 
 #[test]
@@ -1989,6 +2066,7 @@ fn a_suggestion_that_comes_back_is_told_once_and_survives_unknown_data() {
             .as_ref()
             .map(|s| s.id.clone())
     };
+    idle_for(&e, 3_600_000);
     set_mode(&e, "suggest");
     set_week(&e, "uuid-org", 30.0, 60.0, 120);
     set_week(&e, "uuid-personal", 0.0, 30.0, 48);

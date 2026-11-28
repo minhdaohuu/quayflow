@@ -233,7 +233,7 @@ export function whatIf(s: StateView, g: GroupView, d: Draft): { text: string; to
     if (h) return { text: `${at}: ${e.mode === 'manual' ? act(home) : e.mode === 'automatic' ? `would return to ${home}` : `would suggest returning to ${home}`}.`, tone: 'warn' }
   }
   // Weekly balancing never runs with a home account (`qf_policy` `balance`), nor in Manual.
-  const balancing = e.home || e.mode === 'manual' ? '' : ' (weekly balancing may still move it)'
+  const balancing = e.home || e.mode === 'manual' ? '' : ' (weekly balancing may still move it once sessions are idle)'
   // As the engine: the trigger is never above the hard limit, and a threshold switch goes only
   // to an account below the live one.
   const trigger = Math.min(e.threshold, s.tuning.hardLimitPct)

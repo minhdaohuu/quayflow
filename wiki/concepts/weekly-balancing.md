@@ -1,6 +1,6 @@
 ---
 summary: Weekly balancing (0.5.0) - the weekly score, the 1.5x and 5%/day trigger, and its corners
-sources: [crates/qf-policy/src/lib.rs, crates/qf-policy/src/invariants.rs, tests/e2e/sim-usage.ps1, wiki/raw/decisions/2026-11-25-weekly-balancing.md]
+sources: [crates/qf-policy/src/lib.rs, crates/qf-policy/src/invariants.rs, crates/qf-engine/src/core.rs, tests/e2e/sim-usage.ps1, wiki/raw/decisions/2026-11-25-weekly-balancing.md, wiki/raw/decisions/2026-11-28-balance-idle-wait.md]
 updated: 2026-11-28
 ---
 
@@ -8,7 +8,8 @@ updated: 2026-11-28
 
 Each account's 7-day allowance resets at its own time, and what is unused by then is lost. Since
 0.5.0 Quayflow spreads work so that the allowance about to be lost is used first. The decisions are
-recorded in [raw/decisions](../raw/decisions/2026-11-25-weekly-balancing.md).
+recorded in [raw/decisions](../raw/decisions/2026-11-25-weekly-balancing.md), and the idle wait in
+[its own record](../raw/decisions/2026-11-28-balance-idle-wait.md).
 
 ## How it works
 
@@ -16,6 +17,7 @@ recorded in [raw/decisions](../raw/decisions/2026-11-25-weekly-balancing.md).
 - **Trigger** (`balance`): below the trigger, move to the first candidate in ranking order whose score is clearly higher than the live account's (`clearly_higher`: 1.5 times and 5%/day more); a tie-ranked candidate that is not clearly ahead is skipped. The same gap is needed to move back.
 - **Pick** (`rank_by_score`): highest score; scores within 5%/day are a tie, ordered by `rank_candidates` (lowest binding window first, with rank deciding within 10 points). Unscored accounts rank last and never trigger a move. Threshold switches and recovery pick the same way.
 - **Gates:** the target's binding window is at or below threshold minus margin, strictly below the trigger, and below the hard limit. The mode decides as for every proactive switch. Balancing is off when any governing group has a home (Preferred) account.
+- **Idle wait:** a balancing switch waits until the environment has been idle `balance_idle_s` (300 s): no session seen `busy` at a refresh and no `/v1/step`, tracked in `EnvState::active_at` and passed as `Ctx::idle_ms`. The prompt cache has expired by then, so the switch costs nothing extra. Checked after the cooldown; a restart waits the full time (in memory only). Threshold switches, return home and recovery never wait. In a 14-day simulation balancing doubled total switches but the wait kept the switches made while a session was working near the threshold-only count.
 
 ## Corners found in review
 

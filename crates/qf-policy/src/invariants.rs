@@ -39,6 +39,7 @@ struct World {
     model: Option<&'static str>,
     managed: ManagedLogin,
     last_proactive: Option<i64>,
+    idle_ms: i64,
 }
 
 fn generate(seed: u64) -> World {
@@ -158,6 +159,7 @@ fn generate(seed: u64) -> World {
         obs,
         tuning: Tuning {
             hard_limit_pct: r.pick(&[99.0, 99.0, 90.0]),
+            balance_idle_s: r.pick(&[300, 300, 0]),
             ..Tuning::default()
         },
         live,
@@ -167,6 +169,7 @@ fn generate(seed: u64) -> World {
             0 => Some(NOW - r.below(10) as i64 * MIN),
             _ => None,
         },
+        idle_ms: r.pick(&[0, 4 * MIN, 5 * MIN, 6 * MIN, 60 * MIN, 60 * MIN, 60 * MIN]),
     }
 }
 
@@ -186,6 +189,7 @@ impl World {
             last_proactive_switch: self.last_proactive,
             model: self.model,
             busy_transition: false,
+            idle_ms: self.idle_ms,
         }
     }
 }
@@ -382,6 +386,9 @@ fn balancing_broken(ctx: &Ctx) -> Option<String> {
     if cooling {
         return Some("switched inside the cooldown".into());
     }
+    if ctx.idle_ms < ctx.tuning.balance_idle_s as i64 * 1000 {
+        return Some("switched while the environment was in use".into());
+    }
     if ctx.governing.iter().any(|g| g.preferred.is_some()) {
         return Some("switched although a governing group has a Preferred account".into());
     }
@@ -441,7 +448,7 @@ fn decisions_keep_the_invariants_in_generated_situations() {
 #[test]
 fn the_generator_reaches_every_decision() {
     // Guard against a generator that never produces the interesting cases.
-    let (mut switch, mut capacity, mut soonest, mut polled, mut balance) = (0, 0, 0, 0, 0);
+    let (mut switch, mut capacity, mut soonest, mut polled, mut balance, mut waited) = (0, 0, 0, 0, 0, 0);
     for seed in 1..=20_000 {
         let w = generate(seed);
         let ctx = w.ctx();
@@ -454,6 +461,9 @@ fn the_generator_reaches_every_decision() {
         if is_balancing(&ctx).is_some() {
             balance += 1;
         }
+        if matches!(proactive(&ctx), Proactive::None(why) if why.contains("once this environment has been idle")) {
+            waited += 1;
+        }
         match recovery_target(&ctx) {
             RecoveryTarget::Capacity(_) => capacity += 1,
             RecoveryTarget::Soonest { .. } => soonest += 1,
@@ -461,7 +471,13 @@ fn the_generator_reaches_every_decision() {
         }
     }
     assert!(
-        switch > 100 && capacity > 100 && soonest > 100 && polled > 100 && balance > 100,
-        "{switch} {capacity} {soonest} {polled} {balance}"
+        switch > 100
+            && capacity > 100
+            && soonest > 100
+            && polled > 100
+            && balance > 50
+            && waited > 10
+            && balance + waited > 100,
+        "{switch} {capacity} {soonest} {polled} {balance} {waited}"
     );
 }
