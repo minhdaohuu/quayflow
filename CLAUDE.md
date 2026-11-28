@@ -20,6 +20,7 @@ Read `CHANGELOG.md` first for what changed recently; it is kept accurate.
 | `installer/install.ps1`, `install.sh` | Installers (hash + attestation checks, Mod install, `-Update`/`--update` for `quayflow update`); `test-install.ps1`, `test-install.sh` |
 | `tests/e2e` | Fake-environment suites (CI) and owner-run real-login scripts |
 | `docs/` | User guide, tech spec, requirements, acceptance, security, known limits, verify-release |
+| `wiki/` | Knowledge base kept by Claude (llm-wiki pattern): concepts, components, Claude Code facts, lessons, dated records in `raw/`. Start at `wiki/index.md`; schema in `wiki/CLAUDE.md`; `wiki` skill |
 
 ## Invariants (do not break)
 
@@ -71,6 +72,7 @@ These come from bugs a full review found that tests and earlier reviews had miss
 - **Anything downloaded and executed is attested** before it runs, with a negative test.
 - **Docs name all three platforms** (Windows, Linux, macOS) and say a version, never "the next release".
 - **Before a release**, run the `review` skill; ship with the `release` skill. Record real-login results with the `real-test` skill; keep docs in step with the `docs-sync` skill.
+- **Keep the wiki current** with the `wiki` skill: ingest each review, real-login result, design decision and release; answer "how does X work / why" from `wiki/index.md` first; lint it before a release.
 
 Harness (`.claude/`): `settings.json` (permissions, hooks), `hooks/guard.py` (blocks commands that can touch the live login), `hooks/changelog.py` (reminds when code changed without a CHANGELOG line), `skills/` (`review`, `release`, `real-test`, `docs-sync`), `agents/` (read-only reviewers per area and a `verifier`).
 

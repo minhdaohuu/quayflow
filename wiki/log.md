@@ -1,0 +1,23 @@
+# Wiki log
+
+Append-only, newest last. Each entry: `## [YYYY-MM-DD] <ingest|query|lint> | <subject>`, then what was read and which pages changed.
+
+## [2026-11-28] ingest | wiki created from the existing docs and folder CLAUDE.md files
+Read the root and folder `CLAUDE.md` files, `docs/plan.md`, `docs/known-limits.md`, the `docs-sync` skill and the code maps.
+Created the schema, the index, 6 concept pages, 7 component pages, `facts/claude-code.md` and `lessons/test-gaps.md`.
+Published docs stay at their paths: released binaries and `release.yml` link to them.
+
+## [2026-11-28] ingest | weekly balancing decisions
+Copied the decisions of `docs/plan.md` item 1 to `raw/decisions/2026-11-25-weekly-balancing.md`. Pages: weekly-balancing, policy.
+
+## [2026-11-28] ingest | review before 0.5.0
+Recorded `raw/reviews/2026-11-28-pre-0.5.0.md` (four fixes, held items). Pages: freshness, switching, groups-and-modes,
+weekly-balancing, engine, policy, adapter, cli-and-installers, mod, ci-and-release, test-gaps.
+
+## [2026-11-28] lint | all pages, fact-checked against the code
+An independent read found 2 wrong and 15 imprecise claims; all corrected against the code: cooldown after any written
+switch, pin release at 98%, unknown live usage first in `proactive()`, tie order, home rules, mixed identities, recovery
+mode and soonest rule, `load_config` clamps, the CI jobs. `facts/claude-code.md` no longer copies known-limits.
+The low findings the pages cite now have a record (`raw/reviews/2026-11-28-pre-0.5.0-low-findings.md`).
+Real-login results stay in `docs/acceptance.md` (no copy in `raw/`). Found and fixed in `docs/user-guide.md`:
+"Every group starts in Suggest" (the Default group of a new configuration starts in Automatic, approved).

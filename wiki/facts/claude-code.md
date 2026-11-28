@@ -1,0 +1,34 @@
+---
+summary: Undocumented Claude Code behavior Quayflow depends on - where the code relies on each fact, how it is confirmed, by version
+sources: [docs/known-limits.md, docs/tech-spec.md, crates/qf-adapter/src/canary.rs, crates/qf-adapter/src/lock.rs]
+updated: 2026-11-28
+---
+
+# Claude Code facts
+
+The list of undocumented behavior Quayflow depends on, and what happens when it changes, is kept
+for users in [known limits](../../docs/known-limits.md#depends-on-undocumented-behavior); the
+details are in the [tech spec](../../docs/tech-spec.md). This page adds where the code relies on
+each fact and how it is confirmed, so a change in Claude Code can be traced to the code it breaks.
+
+| Fact (see known limits) | Code that relies on it | How it is confirmed |
+|---|---|---|
+| The login is read again at the next model request | the switch itself ([Switching](../concepts/switching.md)) | Adoption of the first real switch on each Claude version; a version whose switch is not adopted loses in-place switching |
+| Claude's credential locks and their order | [lock.rs](../../crates/qf-adapter/src/lock.rs), [login.rs](../../crates/qf-adapter/src/login.rs) | [canary.rs](../../crates/qf-adapter/src/canary.rs) scans each new Claude version for the lock and login name markers |
+| macOS: the Keychain item, its 30-second cache, the `.credentials.json` check | [keychain.rs](../../crates/qf-adapter/src/keychain.rs), `Store` in login.rs | `real-switching.ps1` and `real-macos-keychain.py` on a Mac ([acceptance](../../docs/acceptance.md)) |
+| The usage and profile endpoints and their shapes | [qf-provider](../../crates/qf-provider/src/lib.rs) | Every poll; a refusal or a new shape leaves readings stale ([Freshness](../concepts/freshness.md)) |
+| The token service and Claude Code's public client | `refresh_idle` ([Logins and refresh](../concepts/logins-and-refresh.md)) | Each idle refresh; a refused refresh token sets the account aside |
+| The session registry (`<env>/sessions/<pid>.json`) | `sessions.rs` in qf-adapter | `/quay` session list; fake-environment suites |
+
+## Versions observed
+
+| Claude Code | Platform | Record |
+|---|---|---|
+| 2.1.316 | Windows | [acceptance](../../docs/acceptance.md), tech spec §3 |
+| 2.1.319 | Linux, macOS | [acceptance](../../docs/acceptance.md), tech spec §1b |
+
+Ingest each newly observed version here (row above, and any fact that changed).
+
+## See also
+
+- [Adapter](../components/adapter.md), [Switching](../concepts/switching.md)

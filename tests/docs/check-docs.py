@@ -136,6 +136,29 @@ for doc in docs:
         if re.search(r"(?i)windows (x64 )?and linux", line) and not re.search(r"(?i)macos|every platform", line):
             problems.append(f"{doc}:{no}: names Windows and Linux without macOS")
 
+# The wiki (wiki/CLAUDE.md): the index lists every page with the summary of its frontmatter, and
+# every page has frontmatter with a summary. A page the index names but that does not exist is a
+# broken link, found above.
+WIKI_META = {"wiki/index.md", "wiki/log.md", "wiki/CLAUDE.md"}
+wiki_pages = sorted(p for p in docs if p.startswith("wiki/") and p not in WIKI_META)
+if wiki_pages:
+    listed = {}
+    for line in open("wiki/index.md", encoding="utf-8"):
+        m = re.match(r"^- \[[^\]]+\]\(([^)#\s]+)\):\s*(.*?)\s*$", line)
+        if m:
+            path = os.path.normpath(os.path.join("wiki", m.group(1))).replace(os.sep, "/")
+            listed[path] = m.group(2)
+    for page in wiki_pages:
+        text = open(page, encoding="utf-8").read()
+        fm = re.match(r"^---\n(.*?)\n---\n", text.replace("\r\n", "\n"), re.S)
+        summary = fm and re.search(r"^summary:\s*(.*?)\s*$", fm.group(1), re.M)
+        if not summary:
+            problems.append(f"{page}: no frontmatter with a summary (wiki/CLAUDE.md#pages)")
+        if page not in listed:
+            problems.append(f"wiki/index.md: does not list {page}")
+        elif summary and listed[page] != summary.group(1):
+            problems.append(f"wiki/index.md: the summary of {page} differs from its frontmatter")
+
 version = tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"]
 places = {
     "mod/quayflow/.claude-plugin/plugin.json": json.load(open("mod/quayflow/.claude-plugin/plugin.json"))["version"],

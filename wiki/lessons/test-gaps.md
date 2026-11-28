@@ -1,0 +1,26 @@
+---
+summary: Bug classes that tests and reviews missed, why they were missed, and the test that now catches each
+sources: [CLAUDE.md, wiki/raw/reviews/2026-11-28-pre-0.5.0.md, crates/qf-policy/src/invariants.rs, crates/qf-engine/tests/engine.rs, installer/test-install.sh]
+updated: 2026-11-28
+---
+
+# Lessons: what tests missed
+
+The working rules in the root `CLAUDE.md` come from these. Add a lesson when a confirmed bug got
+past the tests, with the kind of test that now catches it (the `review` skill, "Ingest into the wiki").
+
+| Bug class | Example | Why it was missed | What catches it now |
+|---|---|---|---|
+| **A step tested once, not in a chain** | A chain of session reports kept an old usage window current (0.5.0) | The merge test merged once | Chained merges in `a_chain_of_session_readings_never_keeps_an_old_window_alive` |
+| **A corner the generator never produces** | Margin 0 with a target exactly at the threshold looped (0.5.0) | No generated reading equalled a threshold; `check()` looked at one decision, not the next | Readings at thresholds in `invariants.rs`, and a rule that a move from below the trigger lands below it |
+| **A fake that always succeeds** | `install.sh` uninstall without a terminal (0.5.0) | The fake `quayflow` exited 0 for any `uninstall` | The fake asks on stdin like the real one |
+| **A preview with its own rules** | The group editor's What if predicted switches the engine never makes (0.5.0) | The preview re-implemented policy partly | Tests for the cases where it differs; say "preview" and follow the engine |
+| **Half an operation** | The disclosure approval saved additions and dropped removals (0.5.0) | The test drafted only additions | A test with additions and removals in one draft |
+| **An error read as "not there"** | Earlier Keychain and file-system paths | Only success was tested | The rule that every outcome of `security`, `gh`, locks and files has a test (`qf-adapter/CLAUDE.md`), with faults in `fake-security.py`; some branches still lack one ([adapter](../components/adapter.md)) |
+| **A race read as a flake** | An engine race, the first flake investigated (root `CLAUDE.md`) | Re-running instead of reading the log | "A flaky test is a bug until shown otherwise"; two-caller tests |
+| **Executing a file just written** | ETXTBSY on Linux running the fake `security` (0.5.0) | Copy-then-exec races with other test threads | Run scripts through their interpreter |
+| **A shell construct that exits dash** | `{ : </dev/tty; }` ends dash at once without a terminal | Tested only with a terminal | `notty` cases in `test-install.sh` under dash and bash |
+
+## See also
+
+- [CI and release](../components/ci-and-release.md), [Freshness](../concepts/freshness.md), [Policy](../components/policy.md)

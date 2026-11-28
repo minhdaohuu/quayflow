@@ -38,3 +38,7 @@ For every high or medium finding, read the code path yourself, or send the findi
 ## 5. Improve the harness
 
 For each confirmed bug, ask why the tests missed it, and add the missing kind of test (a rule in `qf-policy/src/invariants.rs`, a fault in `qf-adapter/tests-support/fake-security.py`, an engine test with `tick()`, `restart()` or two callers, a negative installer case), or a rule to the folder's `CLAUDE.md`.
+
+## 6. Ingest into the wiki
+
+Record the review in `wiki/raw/reviews/YYYY-MM-DD-<scope>.md` (fixed, held, environment notes), and update the pages it touches, `wiki/lessons/test-gaps.md` for each bug class the tests missed (`wiki` skill).
