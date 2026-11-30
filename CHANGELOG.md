@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-11-30
+
+A fix in `/quay`: accepting a suggestion no longer offers a Wait for idle toggle that had no effect; the docs were reviewed against the code.
+
 ### Fixed
 - In `/quay`, the review for accepting a suggestion offered a **Wait for idle** toggle that had no effect: accepting switches at once. The toggle now appears only for a switch you choose yourself (**Switch and pin**). The approval screen for Automatic now also says that Automatic moves below the threshold for weekly balance once the environment is idle.
 
@@ -236,7 +240,8 @@ First release: a private pilot for Windows 10/11 x64 (Quayflow targets every pla
 - Release assets are not attested while the repository is private; install with `-SkipAttestation`.
 - An idle account's access token expires, so it is not observed until it is used again (see `docs/known-limits.md`).
 
-[Unreleased]: https://github.com/minhdaohuu/quayflow/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/minhdaohuu/quayflow/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/minhdaohuu/quayflow/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/minhdaohuu/quayflow/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/minhdaohuu/quayflow/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/minhdaohuu/quayflow/compare/v0.2.0...v0.3.0

@@ -65,3 +65,7 @@ Fixed in the docs: the tie-break (lowest binding window, not five-hour room), th
 automatic switch, `balanceIdleS` editing, uninstall `--yes` and lanes, API refusal codes, the sign-in line, check
 counts and the 2026-11-30 results in `docs/acceptance.md`, shipped items in `docs/plan.md`. A Mod bug was found
 (the accept review's ignored Wait for idle toggle) and fixed. Pages: components/engine (the process is `quayflow serve`), components/mod, facts/claude-code.
+
+## [2026-11-30] ingest | release v0.5.1
+`CHANGELOG.md` [0.5.1]: the accept review's ignored Wait for idle toggle (already in components/mod) and the docs
+review after v0.5.0. Lint: the pages changed in the docs review were checked against the code; no other page changed.
