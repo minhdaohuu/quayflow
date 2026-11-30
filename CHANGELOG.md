@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-30
+
+Weekly balancing: a proactive switch or a recovery goes to the account whose weekly allowance would be lost soonest, and Automatic groups also move below the threshold once sessions are idle; a redesigned group screen in `/quay`; every usage window and the sign-in renewal time in `quayflow status`.
+
 ### Changed
 - Quayflow now balances weekly usage across a group's accounts. A proactive switch goes to the account whose unused 7-day allowance would be lost soonest (room left divided by the time to its 7-day reset), and below the threshold Quayflow also moves when another account is clearly ahead (1.5 times and 5 points per day more). Before, one account carried all the work until it reached the threshold, and the others' weekly allowance expired unused. The group's mode decides as before (Automatic switches, Suggest suggests, Manual does nothing), so a group in Automatic now also switches for weekly balance. In Automatic, a switch for weekly balance waits until no session in the environment has been working (a request or a command) for 5 minutes (`balanceIdleS` in `config.json`, 0-3600 seconds), so it never makes working sessions process their conversation again; Claude's prompt cache has expired by then anyway. In Suggest mode the suggestion appears at once, and you choose the moment by accepting it. A switch at the threshold and recovery from a usage limit do not wait. A switch that waits for a quiet moment (`--idle-wait`, Automatic switches) now also waits for a session running a command, not only for one sending a request. Groups with a Preferred account keep returning home and do not move for weekly balance. An account without a 7-day reset time is never a reason to move. Recovery from a usage limit picks the same way among accounts with room to gain, so Quayflow does not switch again right after it.
 - The group screen in `/quay` is redesigned. The mode is three buttons with a line on what it does; the switch point has three presets (Early 75/10, Balanced 85/10, Late 95/5) beside the threshold and margin fields; each member has its usage gauges, rank buttons (Normal, Backup), **Make home** and **Remove**, and other accounts are one press to add. Edits are a draft: a card lists the unsaved changes with a **What if** line that says what the settings would do now with current usage, and **Save** (`s`) applies them in one step, or **Revert** (`r`) drops them. The cooldown is set only in **Settings > Tuning**.
@@ -229,7 +233,8 @@ First release: a private pilot for Windows 10/11 x64 (Quayflow targets every pla
 - Release assets are not attested while the repository is private; install with `-SkipAttestation`.
 - An idle account's access token expires, so it is not observed until it is used again (see `docs/known-limits.md`).
 
-[Unreleased]: https://github.com/minhdaohuu/quayflow/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/minhdaohuu/quayflow/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/minhdaohuu/quayflow/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/minhdaohuu/quayflow/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/minhdaohuu/quayflow/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/minhdaohuu/quayflow/compare/v0.1.6...v0.2.0

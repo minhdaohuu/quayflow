@@ -43,3 +43,13 @@ later. Pages: lessons/test-gaps (new row).
 Recorded `raw/reviews/2026-11-30-idle-wait.md`: five fixes (the transition's idle wait counts `shell`, a clock set
 back, unlisted requests count everywhere, Suggest does not wait, an invariant on the idle time), one race held.
 Corrects "Suggest mode waits too" in the idle-wait decision. Pages: weekly-balancing.
+
+## [2026-11-30] lint | all pages, before v0.5.0
+`check-docs.py` clean; every `sources` file exists and every function a page names is in the code; every page has a
+See also. The held items in `raw/reviews/2026-11-28-pre-0.5.0.md` are still open. No change needed (run after the
+idle-wait review; its pages were checked the same way).
+
+## [2026-11-30] ingest | release v0.5.0
+The release is recorded in `CHANGELOG.md` ([0.5.0] - 2026-11-30): weekly balancing with its idle wait, the group
+screen, every window and the sign-in renewal time in `quayflow status`, and the review fixes. The pages already
+describe 0.5.0; none changed.
