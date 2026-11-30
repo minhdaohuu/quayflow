@@ -53,3 +53,8 @@ idle-wait review; its pages were checked the same way).
 The release is recorded in `CHANGELOG.md` ([0.5.0] - 2026-11-30): weekly balancing with its idle wait, the group
 screen, every window and the sign-in renewal time in `quayflow status`, and the review fixes. The pages already
 describe 0.5.0; none changed.
+
+## [2026-11-30] ingest | a real usage limit on Windows (v0.5.0 code)
+`real-headless.ps1` X1 passed with a real limit (recovered, one switch, one retry, clean output) on Claude Code
+2.1.332, build `21c9889`; the five-hour window reset before X3 and X5, which are not counted. Recorded in `docs/acceptance.md`.
+No page changed: the facts and the recovery page already describe this.
