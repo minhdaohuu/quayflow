@@ -55,6 +55,7 @@ describe('navigation and switching', () => {
       await ui.press({ key: 'ad-switch' })
       expect(await ui.find({ type: 'Text', text: /Moves\s+2 sessions in default/ })).toBeDefined()
       expect(await ui.find({ type: 'Text', text: /Pin duration\s+2 h/ })).toBeDefined()
+      expect(await ui.find({ key: 'sw:idle' })).toBeDefined()
       await ui.press({ key: 'sw-go' })
       expect(w.bodies('/v1/switch').pop()).toMatchObject({ to: 'b2b2b2b2b2b2', env: 'default', sessionId: 'S1', idleWait: false })
       await ui.unmount()
@@ -75,6 +76,8 @@ describe('navigation and switching', () => {
     // Accepting opens the compact review first; nothing is sent before the person accepts.
     expect(w.routes()).not.toContain('/v1/accept')
     expect(await ui.find({ type: 'Text', text: /does not pin/ })).toBeDefined()
+    // Accepting writes at once: no Wait for idle toggle that the engine would ignore.
+    expect(await ui.find({ key: 'sw:idle' })).toBeUndefined()
     await ui.press({ key: 'sw-accept' })
     expect(await ui.find({ type: 'Text', text: /Session "docs" \(project C:\\work\\docs, group Client\) does not permit "personal"/ })).toBeDefined()
     expect(await ui.find({ key: 'cf-lanes' })).toBeDefined()

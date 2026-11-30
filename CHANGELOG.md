@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+- In `/quay`, the review for accepting a suggestion offered a **Wait for idle** toggle that had no effect: accepting switches at once. The toggle now appears only for a switch you choose yourself (**Switch and pin**). The approval screen for Automatic now also says that Automatic moves below the threshold for weekly balance once the environment is idle.
+
 ## [0.5.0] - 2026-11-30
 
 Weekly balancing: a proactive switch or a recovery goes to the account whose weekly allowance would be lost soonest, and Automatic groups also move below the threshold once sessions are idle; a redesigned group screen in `/quay`; every usage window and the sign-in renewal time in `quayflow status`.

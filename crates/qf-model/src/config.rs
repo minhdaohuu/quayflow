@@ -161,9 +161,10 @@ pub struct Tuning {
     pub log_max_mb: u64,
     /// A concurrent failure within this window retries on the account already switched to.
     pub concurrent_window_s: u64,
-    /// A weekly-balance switch waits until the environment has been idle this long: no session
-    /// seen busy and no request. Claude's prompt cache has expired by then, so the switch costs
-    /// nothing a pause had not already cost. Threshold switches and recovery do not wait.
+    /// In Automatic, a weekly-balance switch waits until the environment has been idle this long:
+    /// no session working (a request or a command) and no request. Claude's prompt cache has
+    /// expired by then, so the switch costs nothing a pause had not already cost. Threshold
+    /// switches and recovery do not wait.
     pub balance_idle_s: u64,
 }
 

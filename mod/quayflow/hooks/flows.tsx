@@ -556,7 +556,8 @@ export function SwitchReview($: EngineInterface, c: Ctx): JSX.Element {
   const sg = env?.suggestion
   const target = account(s, accepting ? sg?.to : c.view.arg)
   if (!env || !target) return accepting ? Line(c, 'There is no recommendation to accept right now; it may have changed. Open the overview for the current one.') : Line(c, 'That account is not known.')
-  const idle = c.form['sw:idle'] === '1'
+  // Accepting writes at once (`/v1/accept` has no idle wait), so the toggle is offered only for a manual switch.
+  const idle = !accepting && c.form['sw:idle'] === '1'
   const blockers = env.sessions.filter(x => x.group && !s.groups.find(g => g.name === x.group)?.accounts.includes(target.id))
   const eligible = !target.eligibility || target.eligibility.eligible
   const t = s.tuning
@@ -580,7 +581,7 @@ export function SwitchReview($: EngineInterface, c: Ctx): JSX.Element {
         ]),
         Hint(c, `Versions: ${env.inPlace.reason}. Applied under Claude's credential locks; in-flight requests keep their original account.`),
       )}
-      {Toggle(c, 'sw:idle', `Wait for idle (up to ${t.idleWaitS} s)`, idle, v => setForm($, 'sw:idle', v ? '1' : ''))}
+      {accepting ? null : Toggle(c, 'sw:idle', `Wait for idle (up to ${t.idleWaitS} s)`, idle, v => setForm($, 'sw:idle', v ? '1' : ''))}
       {idle && env.sessions.length > 0
         ? Table(c, 'idle', ['Participant', 'Current activity'], env.sessions.map(x => [`${x.sessionId === Q.sessionId ? 'This session' : sessionName(x)}`, x.status === 'busy' ? 'working (not held; finishes on its account)' : (x.status ?? 'unknown')]))
         : null}

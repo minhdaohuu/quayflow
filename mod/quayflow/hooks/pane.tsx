@@ -783,7 +783,7 @@ function ApproveAutomatic($: EngineInterface, c: Ctx, group: string): JSX.Elemen
       {Section(
         c,
         `Approve Automatic for group ${group}?`,
-        Line(c, 'Quayflow will then, without asking each time: switch proactively at the threshold, return to the home account after a reset, and recover from confirmed usage limits by switching and retrying the failed request once.'),
+        Line(c, 'Quayflow will then, without asking each time: switch proactively at the threshold, move below it for weekly balance once the environment is idle, return to the home account after a reset, and recover from confirmed usage limits by switching and retrying the failed request once.'),
         Line(c, 'This applies to interactive sessions and to unattended headless jobs (claude -p) of projects using this group.'),
         Hint(c, 'Still enforced: group permissions, managed login, pins, cooldown, plan compatibility, version checks and adoption verification. A session is never moved into a lane automatically.'),
       )}
