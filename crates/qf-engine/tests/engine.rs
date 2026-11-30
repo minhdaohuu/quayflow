@@ -1919,6 +1919,13 @@ fn weekly_balance_waits_for_a_busy_session_a_request_and_a_restart() {
     e.tick();
     waits(&e);
 
+    // So does a session running a command (Claude Code shows it as "shell", not "busy").
+    idle_for(&e, 3_600_000);
+    session_file(&w.env, SID, "C:\\proj", "shell");
+    week(&e);
+    e.tick();
+    waits(&e);
+
     // A request reported by the Mod resets it too, even with the session shown idle.
     session_file(&w.env, SID, "C:\\proj", "idle");
     idle_for(&e, 3_600_000);

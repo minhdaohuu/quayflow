@@ -248,6 +248,11 @@ impl SessionInfo {
     pub fn is_busy(&self) -> bool {
         self.status.as_deref() == Some("busy")
     }
+    /// Working in any way: a request (`busy`), a command (`shell`) or any state but `idle`.
+    /// A session that reports no status is not counted.
+    pub fn is_active(&self) -> bool {
+        self.status.as_deref().is_some_and(|s| s != "idle")
+    }
     /// Short display name without the full path.
     pub fn display(&self) -> String {
         if let Some(n) = &self.name {

@@ -113,6 +113,7 @@ mod tests {
         let s = read_sessions_with(&e, |p| p != 300);
         assert_eq!(s.len(), 2);
         assert!(s[0].is_busy());
+        assert!(s[0].is_active() && !s[1].is_active());
         assert_eq!(oldest_version(&s).as_deref(), Some("2.1.288"));
     }
 

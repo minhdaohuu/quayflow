@@ -25,3 +25,11 @@ Real-login results stay in `docs/acceptance.md` (no copy in `raw/`). Found and f
 ## [2026-11-28] ingest | weekly balance waits for idle sessions
 Recorded `raw/decisions/2026-11-28-balance-idle-wait.md` (simulation evidence, the 5-minute idle wait; replaces "no idle
 wait" for the balancing trigger). Pages: weekly-balancing, switching.
+
+## [2026-11-30] ingest | real-login run on Windows before v0.5.0
+Read the run recorded in `docs/acceptance.md` (Windows, 2026-11-30: local build `94c4dc7`, Claude Code 2.1.332,
+`real-switching.ps1` 13/13, `real-lanes.ps1` 8/8). Pages: facts/claude-code (new version, no fact changed).
+The same run showed a session running a command as `shell`, not `busy`: the idle wait now counts any state but
+`idle` as in use (`SessionInfo::is_active`). Page: weekly-balancing.
+Then X4 7/7, and the first real weekly-balance switch (one switch, after the cooldown and the idle wait, no switch
+back), recorded in the same acceptance section. Pages: facts/claude-code.

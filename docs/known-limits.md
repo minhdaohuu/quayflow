@@ -18,7 +18,7 @@ Quayflow (currently v0.4.0) is a pilot release. This page lists what it does not
 
 ## Depends on undocumented behavior
 
-Quayflow relies on Claude Code behavior that was observed on Claude Code 2.1.316 (Windows) and 2.1.319 (Linux and macOS) but is not documented:
+Quayflow relies on Claude Code behavior that was observed on Claude Code 2.1.316 and 2.1.332 (Windows) and 2.1.319 (Linux and macOS) but is not documented:
 
 - the client reads the login again at its next model request, so an in-place swap takes effect without a restart;
 - Claude's credential lock protocol (`.oauth_refresh.lock`, the legacy lock, `.storage-write.lock`, the configuration lock), which Quayflow takes in Claude's order;

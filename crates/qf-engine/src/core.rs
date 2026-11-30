@@ -58,7 +58,7 @@ pub struct EnvState {
     /// while `.claude.json` names another. No token is stored from this environment under the
     /// account `.claude.json` names, and the account counts as live here.
     pub mixed: Option<AccountId>,
-    /// Last time this environment was seen in use: a session busy at a refresh, or a request
+    /// Last time this environment was seen in use: a session not idle at a refresh, or a request
     /// reported by the Mod. A weekly-balance switch waits until it is `balanceIdleS` old.
     /// In memory only: it starts at the engine's start, so after a restart the wait is full.
     pub active_at: i64,
@@ -715,7 +715,7 @@ impl Engine {
                 a.last_request_account = None;
             }
         }
-        if sessions.iter().any(|s| s.is_busy()) {
+        if sessions.iter().any(|s| s.is_active()) {
             st.active_at = now_ms();
         }
         st.sessions = sessions;
