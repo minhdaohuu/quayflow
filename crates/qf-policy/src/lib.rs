@@ -541,10 +541,11 @@ fn balance(
             left / 1000
         ));
     }
-    // Balancing is never urgent: switching while sessions are working throws away their
-    // prompt cache. Wait until the cache has expired on its own.
+    // Balancing is never urgent: an automatic switch while sessions are working throws away
+    // their prompt cache, so it waits until the cache has expired on its own. A suggestion does
+    // not wait: the person picks the moment by accepting it.
     let idle_needed = ctx.tuning.balance_idle_s as i64 * 1000;
-    if ctx.idle_ms < idle_needed {
+    if effective_mode(&ctx.governing) == Mode::Automatic && ctx.idle_ms < idle_needed {
         return Proactive::None(format!(
             "{below}; weekly balance would move to {to_label} once this environment has been idle {}",
             fmt_span(idle_needed)

@@ -237,6 +237,24 @@ fn check(seed: u64) -> Result<(), String> {
     if let Some(why) = threshold_pick_broken(&ctx) {
         return Err(why);
     }
+    // How long the environment has been idle decides only an automatic weekly balance: every
+    // other decision is the same when it was busy a moment ago and when it was idle for hours.
+    let busy = Ctx {
+        idle_ms: 0,
+        ..ctx.clone()
+    };
+    let idle = Ctx {
+        idle_ms: 24 * 60 * MIN,
+        ..ctx.clone()
+    };
+    let (pb, pi) = (proactive(&busy), proactive(&idle));
+    let waited = matches!(&pb, Proactive::None(why) if why.contains("once this environment has been idle"));
+    let balanced = matches!(&pi, Proactive::Switch { reason, .. } if reason.starts_with("weekly balance:"));
+    if pb != pi && !(waited && balanced) {
+        return Err(format!(
+            "the idle time changed a decision other than weekly balance: {pb:?} / {pi:?}"
+        ));
+    }
     // The switch point is never above the hard limit, and a threshold switch never moves to an
     // account at the live account's own level (it would move back at the next cooldown).
     if let Some(live) = ctx.live {
@@ -386,8 +404,8 @@ fn balancing_broken(ctx: &Ctx) -> Option<String> {
     if cooling {
         return Some("switched inside the cooldown".into());
     }
-    if ctx.idle_ms < ctx.tuning.balance_idle_s as i64 * 1000 {
-        return Some("switched while the environment was in use".into());
+    if effective_mode(&ctx.governing) == Mode::Automatic && ctx.idle_ms < ctx.tuning.balance_idle_s as i64 * 1000 {
+        return Some("switched automatically while the environment was in use".into());
     }
     if ctx.governing.iter().any(|g| g.preferred.is_some()) {
         return Some("switched although a governing group has a Preferred account".into());
@@ -461,7 +479,12 @@ fn the_generator_reaches_every_decision() {
         if is_balancing(&ctx).is_some() {
             balance += 1;
         }
-        if matches!(proactive(&ctx), Proactive::None(why) if why.contains("once this environment has been idle")) {
+        // The wait as `check()` meets it: the same situation with the environment just busy.
+        let busy = Ctx {
+            idle_ms: 0,
+            ..ctx.clone()
+        };
+        if matches!(proactive(&busy), Proactive::None(why) if why.contains("once this environment has been idle")) {
             waited += 1;
         }
         match recovery_target(&ctx) {

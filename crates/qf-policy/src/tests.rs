@@ -547,6 +547,7 @@ fn balance_respects_cooldown_home_and_unknown_data() {
 #[test]
 fn balance_waits_until_the_environment_is_idle_but_a_threshold_switch_does_not() {
     let mut w = balanced_world();
+    w.groups[0].mode = Mode::Automatic;
     for idle in [0, 4 * MIN, 5 * MIN - 1] {
         w.idle_ms = idle;
         match proactive(&w.ctx()) {
@@ -563,8 +564,13 @@ fn balance_waits_until_the_environment_is_idle_but_a_threshold_switch_does_not()
     w.idle_ms = 0;
     w.tuning.balance_idle_s = 0;
     assert_eq!(switch_to(&proactive(&w.ctx())), Some("b"));
+    // Suggest does not wait: the person picks the moment by accepting the suggestion.
+    let mut w = balanced_world();
+    w.idle_ms = 0;
+    assert_eq!(switch_to(&proactive(&w.ctx())), Some("b"));
     // At the threshold the switch is due now, busy or not.
     let mut w = balanced_world();
+    w.groups[0].mode = Mode::Automatic;
     w.idle_ms = 0;
     w.obs[0].windows[0].pct = 90.0;
     assert_eq!(switch_to(&proactive(&w.ctx())), Some("b"));

@@ -286,7 +286,7 @@ impl Engine {
                 "protected copy holds a different identity".into(),
             );
         }
-        // Optional idle wait: prefer a moment with no busy session (bounded, cancelable).
+        // Optional idle wait: prefer a moment with no working session (bounded, cancelable).
         if idle_wait && wait_s > 0 {
             {
                 let mut inner = self.lock();
@@ -302,7 +302,8 @@ impl Engine {
                         "cancelled before the write".into(),
                     );
                 }
-                let busy = qf_adapter::sessions::read_sessions(&envx).iter().any(|s| s.is_busy());
+                // Working in any way, a command included ("shell"), not only a request.
+                let busy = qf_adapter::sessions::read_sessions(&envx).iter().any(|s| s.is_active());
                 if !busy {
                     break;
                 }
@@ -558,9 +559,17 @@ impl Engine {
             inner.progressed.insert(r.session_id.clone(), true);
         }
         let env = self.env_of_session(&inner, &r.session_id);
-        // A request means the prompt cache is warm: a weekly-balance switch waits.
-        if let Some(st) = inner.envs.get_mut(&env) {
-            st.active_at = now_ms();
+        // A request means the prompt cache is warm: a weekly-balance switch waits. A session no
+        // environment lists (it may be a lane's) counts as activity everywhere, the cautious side.
+        let listed = inner
+            .envs
+            .values()
+            .any(|st| st.sessions.iter().any(|s| s.session_id == r.session_id));
+        let now = now_ms();
+        for (id, st) in inner.envs.iter_mut() {
+            if !listed || *id == env {
+                st.active_at = now;
+            }
         }
         let pending = inner
             .envs

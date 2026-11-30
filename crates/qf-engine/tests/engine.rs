@@ -1966,6 +1966,81 @@ fn weekly_balance_waits_for_a_busy_session_a_request_and_a_restart() {
 }
 
 #[test]
+fn a_switch_that_waits_for_idle_waits_for_a_session_running_a_command() {
+    let w = world();
+    let e = engine_with_accounts(&w);
+    e.lock().config.tuning.idle_wait_s = 2;
+    let switch = |e: &Shared, to: &str| {
+        let t0 = std::time::Instant::now();
+        e.start_switch(&EnvId::default_env(), &id(to), SwitchHow::Automatic, "test", true, true)
+            .unwrap();
+        t0.elapsed()
+    };
+    // Claude Code shows a session running a command as "shell": the write waits for it (up to
+    // the idle wait), as for "busy".
+    session_file(&w.env, SID, "C:\\proj", "shell");
+    let waited = switch(&e, "uuid-personal");
+    assert!(
+        waited >= std::time::Duration::from_millis(1800),
+        "wrote after {waited:?}"
+    );
+    assert_eq!(live(&w.env).as_deref(), Some("uuid-personal"));
+    // An idle session: no wait.
+    session_file(&w.env, SID, "C:\\proj", "idle");
+    let waited = switch(&e, "uuid-org");
+    assert!(
+        waited < std::time::Duration::from_millis(1500),
+        "waited {waited:?} with every session idle"
+    );
+}
+
+#[test]
+fn the_idle_time_survives_a_clock_set_back_and_counts_unlisted_requests_everywhere() {
+    let w = world();
+    let e = engine_with_accounts(&w);
+    e.lane_create("work").unwrap();
+    e.tick();
+    let lane = EnvId("work".into());
+    let active_at = |e: &Shared, id: &EnvId| e.lock().envs[id].active_at;
+
+    // A clock set back 3 hours leaves the last activity in the future: the next refresh counts
+    // from now, so the wait is one idle period, not the whole jump.
+    e.lock().envs.get_mut(&EnvId::default_env()).unwrap().active_at = time::now_ms() + 3 * 3_600_000;
+    e.tick();
+    assert!(active_at(&e, &EnvId::default_env()) <= time::now_ms());
+
+    // A request from a session no environment lists may be a lane's: every environment counts it.
+    for id in [EnvId::default_env(), lane.clone()] {
+        e.lock().envs.get_mut(&id).unwrap().active_at = time::now_ms() - 3_600_000;
+    }
+    let before = time::now_ms();
+    e.step(&StepReport {
+        session_id: "99999999-0000-4000-8000-000000000000".into(),
+        ok: true,
+        ..Default::default()
+    });
+    assert!(active_at(&e, &EnvId::default_env()) >= before);
+    assert!(active_at(&e, &lane) >= before, "an unlisted request left the lane idle");
+
+    // A listed session's request counts only in its own environment.
+    for id in [EnvId::default_env(), lane.clone()] {
+        e.lock().envs.get_mut(&id).unwrap().active_at = time::now_ms() - 3_600_000;
+    }
+    let before = time::now_ms();
+    e.step(&StepReport {
+        session_id: SID.into(),
+        ok: true,
+        ..Default::default()
+    });
+    assert!(active_at(&e, &EnvId::default_env()) >= before);
+    assert!(
+        active_at(&e, &lane) < before,
+        "a default-environment request marked the lane active"
+    );
+    e.lane_delete("work").unwrap();
+}
+
+#[test]
 fn the_proactive_cooldown_survives_a_restart() {
     let w = world();
     let e = engine_with_accounts(&w);

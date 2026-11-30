@@ -38,3 +38,8 @@ back), recorded in the same acceptance section. Pages: facts/claude-code.
 `sim-usage.ps1` step 7 now gives two accounts room, so recovery's pick by weekly score is checked end to end (50
 checks). Its first version passed with the old pick: weekly balancing moved the live login to the expected account
 later. Pages: lessons/test-gaps (new row).
+
+## [2026-11-30] ingest | review of the balancing idle wait
+Recorded `raw/reviews/2026-11-30-idle-wait.md`: five fixes (the transition's idle wait counts `shell`, a clock set
+back, unlisted requests count everywhere, Suggest does not wait, an invariant on the idle time), one race held.
+Corrects "Suggest mode waits too" in the idle-wait decision. Pages: weekly-balancing.

@@ -715,8 +715,11 @@ impl Engine {
                 a.last_request_account = None;
             }
         }
-        if sessions.iter().any(|s| s.is_active()) {
-            st.active_at = now_ms();
+        let now = now_ms();
+        // A clock set back leaves the last activity in the future: count from now, so the wait
+        // is at most one idle period, as for the cooldown.
+        if sessions.iter().any(|s| s.is_active()) || st.active_at > now {
+            st.active_at = now;
         }
         st.sessions = sessions;
         if let Some(m) = managed {
