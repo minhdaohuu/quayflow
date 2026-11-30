@@ -31,7 +31,7 @@ If you have more than one Claude subscription, for example a work seat and a per
 |---|---|---|
 | Interactive session hits its limit | The request fails; you sign in again in the browser and repeat it | In Automatic mode: the same request is retried once on an account with room, and the answer arrives. You do nothing |
 | Session near its limit | You notice late | Automatic switches before the wall (85% by default); Suggest asks first |
-| Which account to use | You check each one's usage yourself | Fresh usage of every account, side by side; suggestions follow your groups and ranks |
+| Which account to use | You check each one's usage yourself | Fresh usage of every account, side by side; switches go, within your groups, to the account whose weekly allowance would be lost soonest (ranks break close choices) |
 | `claude -p` job hits the limit | Fails with exit code 1 | One switch, one retry, normal answer, exit code 0 |
 | Several jobs hit it at once | All fail | One shared switch; each job retries once |
 | Every account is at its limit | Claude's message | The same message and exit code, untouched, plus `quayflow last` telling your script when to run again |
@@ -121,7 +121,7 @@ Prefer to read before you run? [Download, verify, read, then run](docs/verify-re
 
 | Platform | Status |
 |---|---|
-| Windows x64 | Supported. Switching, real usage-limit recovery and headless jobs tested end to end with real accounts. |
+| Windows x64 | Supported. Switching, lanes, real usage-limit recovery and headless jobs tested end to end with real accounts, on local builds; `quayflow update` to the published v0.5.0 verified and installed it. Open New Session has not run yet. |
 | Linux x86_64 | Supported from v0.1.5, **not fully tested**: switching, lanes and headless jobs ran with real accounts on Ubuntu 24.04; real usage-limit recovery, Open New Session, an install from a published release and other distributions have not run yet. |
 | macOS | Supported from v0.1.6 (Apple silicon and Intel), **not fully tested**: on an Apple silicon Mac, switching, lanes and recovery from a simulated usage limit passed with real accounts; real usage-limit recovery, Open New Session, Intel Macs and an install from a published release have not run yet. Claude Code keeps its login in the Keychain there, and Quayflow switches it through `/usr/bin/security`. |
 
@@ -133,13 +133,13 @@ Details: [acceptance results](docs/acceptance.md).
 2. Type `/quay`. The welcome screen asks you to start the engine and to accept the terms reminder.
 3. **Register login**: register the login you are signed in with, and allow Quayflow to keep it in its vault. It joins the `Default` group.
 4. **Add account.** Pick a group and choose **Sign in with Claude**: a window opens with Claude's own sign-in. Afterwards Quayflow suggests a name from the account's e-mail address; press Enter to save. Quayflow never sees a password or asks for a token.
-5. Keep working. The `Default` group starts in **Automatic** mode, so there is nothing to turn on. (A group you create starts in Suggest; `/quay mode automatic <group>` turns on Automatic after a one-time approval.) The status line shows the live account and its usage:
+5. Keep working. In a new installation the `Default` group starts in **Automatic** mode, so there is nothing to turn on (an existing configuration keeps its modes). (A group you create starts in Suggest; `/quay mode automatic <group>` turns on Automatic after a one-time approval.) The status line shows the live account and its usage:
 
    ```text
    Quayflow · work-01 · Automatic · 5h 62% · 7d 40%
    ```
 
-   Near the threshold (85%), or earlier when another account's weekly allowance would otherwise expire unused, Quayflow switches to the account whose weekly allowance would be lost soonest. If a request hits the limit first, it switches and retries that request once. Either way your next answer arrives in the same session, and the transcript says what happened:
+   Near the threshold (85%), or earlier when another account's weekly allowance would otherwise expire unused, Quayflow switches to the account whose weekly allowance would be lost soonest. A switch for weekly balance waits until no session in the environment has worked for 5 minutes, so it never makes a working session process its conversation again; a group with a home (Preferred) account returns home instead. If a request hits the limit first, it switches and retries that request once. Either way your next answer arrives in the same session, and the transcript says what happened:
 
    ```text
    ● quayflow: Quayflow: Switched to work-02 (usage-limit recovery). Each session uses it from its next request; …
@@ -147,7 +147,7 @@ Details: [acceptance results](docs/acceptance.md).
 
 Prefer to decide each time? Put the group in Suggest (`/quay mode suggest`): the status line then says `| work-02 suggested` and `/quay accept` switches.
 
-Everything in the pane also works from the command line: `quayflow status`, `quayflow use <account>`, `quayflow group ...`. See the [user guide](docs/user-guide.md).
+Almost everything in the pane also works from the command line: `quayflow status` (every account's usage windows with their reset countdowns, its weekly score and when its sign-in was last renewed), `quayflow use <account>`, `quayflow group ...`. The cooldown and the pin length are set in `/quay` > Settings > Tuning. See the [user guide](docs/user-guide.md).
 
 ## Headless jobs
 
@@ -183,7 +183,7 @@ Session a04910ad-30f6-4c2a-8bd8-94a317333a02: not recovered
 <details>
 <summary><b>Recipes: nightly jobs and self-healing agent loops</b></summary>
 
-Every recipe assumes the group is in Automatic mode (the `Default` group starts in it; for another group, `quayflow mode automatic --group <G> --approve`).
+Every recipe assumes the group is in Automatic mode (the `Default` group of a new installation starts in it; for another group, `quayflow mode automatic --group <G> --approve`).
 
 A nightly job (cron):
 
@@ -224,7 +224,7 @@ What Quayflow promises a pipeline:
 - **Bounded.** One switch and at most one retry per failed request. Never a replay of completed work, never a second process.
 - **Fails open.** With the engine stopped or not installed, `claude -p` behaves exactly as without Quayflow.
 
-Tested on Windows with real accounts and a real weekly limit by [`tests/e2e/real-headless.ps1`](tests/e2e/real-headless.ps1) on a local build: 42 of 42 checks, including three parallel runs sharing one switch. Not yet run on Linux or macOS. Setup: [Headless jobs](docs/user-guide.md#headless-jobs-claude--p).
+Tested on Windows with real accounts and a real weekly limit by [`tests/e2e/real-headless.ps1`](tests/e2e/real-headless.ps1): 42 of 42 checks on a local build of the v0.1.3 code, including three parallel runs sharing one switch; on the v0.5.0 code, recovery from a real five-hour limit (X1) passed again. The real-limit cases have not run on Linux or macOS (Linux ran the engine-stopped case, X4). Setup: [Headless jobs](docs/user-guide.md#headless-jobs-claude--p).
 
 ## How it works
 
@@ -257,7 +257,7 @@ flowchart LR
 - **Every switch is verified.** If a client's next request did not use the new account, in-place switching turns off for that Claude version.
 - **Lanes** keep one session on a different account in a separate environment that still links your shared Claude setup.
 
-Type `/quay` for the pane: each account's windows with countdowns to their reset, a chart of every account against the threshold, and the suggestion.
+Type `/quay` for the pane: each account's windows with countdowns to their reset, a chart of every account against the threshold, and the suggestion. The Groups tab edits a group as a draft (mode, a switch-point preset, members, home and ranks) with a What if line that previews the effect before Save.
 
 <p align="center">
   <img src="assets/screenshots/quay-overview.svg" alt="The /quay Overview: the live account &quot;work-01&quot; at 88% of its 5-hour window and 31% of its 7-day window, a chart of both accounts with the 85% threshold as a dashed line, and the suggestion &quot;Switch to work-02?&quot;" width="642">
@@ -285,7 +285,7 @@ The switch sequence and the recovery rules, step by step: [technical specificati
 
 **What if the engine is down?** Claude works as usual. The status line says so, and headless runs are untouched.
 
-**Does a switch break the prompt cache?** The cache is per account, so the first request after a switch reprocesses the conversation once.
+**Does a switch break the prompt cache?** The cache is per account, so the first request after a switch reprocesses the conversation once. That is why a switch for weekly balance waits until the environment has been idle 5 minutes, when the cache has expired anyway; a switch at the threshold or for a usage limit does not wait.
 
 ## Safety
 
@@ -310,7 +310,7 @@ Read [Known limits](docs/known-limits.md) before relying on Quayflow for unatten
 
 ## Roadmap
 
-- **Now (v0.1, public pilot):** Windows x64, Linux x86_64 and macOS. The remaining [acceptance scenarios](docs/acceptance.md) close the pilot.
+- **Now (v0.5, public pilot until 1.0):** Windows x64, Linux x86_64 and macOS. The remaining [acceptance scenarios](docs/acceptance.md) close the pilot.
 - **Next:** lanes for unattended jobs with their own mode, so background jobs can switch without moving your interactive sessions.
 - **Later:** an encrypted vault on Linux (desktop keyring) and macOS (Keychain); same-terminal Replace for bash and zsh; code signing.
 

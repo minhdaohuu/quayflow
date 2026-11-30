@@ -22,7 +22,7 @@ Each release is built by this repository's release workflow (`.github/workflows/
 
 The installer checks (1) always, and (2) unless you pass `-SkipAttestation` (`install.ps1`) or `--skip-attestation` (`install.sh`). Without that option it refuses to install when the GitHub CLI is missing or signed out, or when the program (or `SOURCE_COMMIT`) has no attestation from this repository's `.github/workflows/release.yml` for the release tag and commit. It also checks that the Mod it adds from the release tag is at the commit in `SOURCE_COMMIT`.
 
-`quayflow update` checks the release's installer (`install.ps1` on Windows, `install.sh` on Linux and macOS) against (1) and runs it. So it makes the same checks as the installer, including the refusal without a signed-in GitHub CLI unless `--skip-attestation` is given. You can check everything by hand as described below.
+`quayflow update` checks the release's installer (`install.ps1` on Windows, `install.sh` on Linux and macOS) against (1) and (2) and runs it. So it makes the same checks as the installer, including the refusal without a signed-in GitHub CLI unless `--skip-attestation` is given. You can check everything by hand as described below.
 
 ## Check the hashes by hand
 

@@ -59,6 +59,7 @@ The pane also uses `GET /v1/explain`, `/v1/identity`, `/v1/handoff/check`, `/v1/
 | `hooks/actions.ts` | Engine operations shared by `/quay` and the pane (API v1 routes) |
 | `hooks/commands.ts` | `/quay` subcommands and option check |
 | `hooks/pane.tsx` | The pane: tabs, status strip, Overview (live-account card, fleet chart or rows, recommendation), Accounts, Groups, Activity, Settings |
+| `hooks/groupedit.tsx` | The group editor: mode buttons, switch-point presets, member cards, a draft with its What if line, Save (`s`) and Revert (`r`) |
 | `hooks/flows.tsx` | Engine off and incompatible states, first use, register and add account, switch review and progress, group conflict, trust views |
 | `hooks/review.tsx` | Review screens: "Why this account?", home state, running clients, limits and recovery, session actions, lanes, version, update, uninstall, operations, support report |
 | `hooks/chart.ts` | True-color cell graphics for the terminal: gauges, fleet chart, step track |
@@ -81,7 +82,7 @@ Two limits found while validating, which shape the code:
 
 The terminal's element table (`Elements['terminal']`) has `Box`, `Text`, `Button`, `Input`, `Select` and `Raster` (no native tab widget). A pane opened with `focus` takes the keys: Tab and the arrows walk its controls, a Button's `hotkey` presses it, Esc returns the keys to the prompt. **Chosen path:** tabs are a row of Buttons with hotkeys 1-5 (the active one drawn primary); "? Hints" is a Button with hotkey `h`; forms use `Input` (a field that opens a screen, such as the name in Add account, takes the keyboard, and Enter submits it) and `Select`; checkboxes are Buttons whose label carries `[x]`/`[ ]`. Graphics use `Raster` only on the terminal; every graphic has its figures written beside it. On a surface without `Input`/`Select` (mobile) the pane falls back to buttons and a note, and `/quay` subcommands cover every action.
 
-Validated with the test kit (`tests/pane.test.tsx`, `tests/review.test.tsx`): the pane is mounted on the `terminal` and `desktop` surfaces, the trees validate against each surface's element rules, and the tests drive it by key: tab buttons, account detail, the switch flow, a `Select` for the group mode (Automatic needs its approval view), an `Input` that creates a group, the mixed-identity disclosure (group membership and registration), the group-conflict view, first-use consents, registration review, session actions, the support report and the typed managed-login acknowledgment.
+Validated with the test kit (`tests/pane.test.tsx`, `tests/review.test.tsx`): the pane is mounted on the `terminal` and `desktop` surfaces, the trees validate against each surface's element rules, and the tests drive it by key: tab buttons, account detail, the switch flow, the group editor's mode buttons (Automatic needs its approval on Save), an `Input` that creates a group, the mixed-identity disclosure (group membership and registration), the group-conflict view, first-use consents, registration review, session actions, the support report and the typed managed-login acknowledgment.
 
 ## Check, type-check and test
 
@@ -108,7 +109,7 @@ Once `.claude-plugin/types/` exists, `tsc -p mod/quayflow` also works with the `
 
 `claude plugin test mod/quayflow` needs no signed-in Claude: everything beneath the plugin is mocked (checked with an empty `CLAUDE_CONFIG_DIR`).
 
-## Not implemented in v0.1
+## Not implemented (v0.5.0)
 
 - **Pre-request hold.** A bounded hold at the request boundary is optional. The engine's credential swap is atomic between requests, so the Mod has no hold: the request hook never delays a request before it is sent.
 

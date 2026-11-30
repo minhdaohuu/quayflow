@@ -1,12 +1,12 @@
 ---
 summary: qf-engine - state, the observe loop, switches, recovery, journal and the loopback API
 sources: [crates/qf-engine/CLAUDE.md, crates/qf-engine/src/core.rs, crates/qf-engine/src/transition.rs, crates/qf-engine/src/http.rs, crates/qf-engine/tests/engine.rs]
-updated: 2026-11-28
+updated: 2026-11-30
 ---
 
 # Engine (`crates/qf-engine`)
 
-The background process (`quayflow-bg`) that owns state and acts. Rules for working in it:
+The background process (`quayflow serve`, started by `quayflow start`; on Windows `quayflow-bg.exe` launches it without a window) that owns state and acts. Rules for working in it:
 [qf-engine/CLAUDE.md](../../crates/qf-engine/CLAUDE.md).
 
 ## Map

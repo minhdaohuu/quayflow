@@ -26,7 +26,7 @@ each fact and how it is confirmed, so a change in Claude Code can be traced to t
 |---|---|---|
 | 2.1.316 | Windows | [acceptance](../../docs/acceptance.md), tech spec §3 |
 | 2.1.319 | Linux, macOS | [acceptance](../../docs/acceptance.md), tech spec §1b |
-| 2.1.332 (and 2.1.330 in the same environment) | Windows | [acceptance](../../docs/acceptance.md#windows-2026-11-30-before-v050): `real-switching.ps1` 13/13, `real-lanes.ps1` 8/8, `real-headless.ps1` X4 7/7 on the v0.5.0 code. New: a session running a command has the registry status `shell` (not `busy`) |
+| 2.1.332 (and 2.1.330 in the same environment) | Windows | [acceptance](../../docs/acceptance.md#windows-2026-11-30-before-v050): `real-switching.ps1` 13/13, `real-lanes.ps1` 8/8, `real-headless.ps1` X4 7/7 (local build `94c4dc7`), and X1 7/7 with a real usage limit (local build `21c9889`). New: a session running a command has the registry status `shell` (not `busy`) |
 
 Ingest each newly observed version here (row above, and any fact that changed).
 

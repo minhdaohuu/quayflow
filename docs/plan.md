@@ -1,10 +1,10 @@
 # Plan
 
-Work agreed but not started, in order. Each item moves to `CHANGELOG.md` when it ships.
+Work agreed, in order. An item that has shipped says so and stays here for its decisions; `CHANGELOG.md` describes what users get. Items 1 and 2 shipped in v0.5.0; no other item is open.
 
 ## 1. Weekly balancing
 
-Status: done in `[Unreleased]` (CHANGELOG, Changed), with its `sim-usage.ps1` scenario.
+Status: shipped in v0.5.0 (CHANGELOG 0.5.0, Changed), with its `sim-usage.ps1` scenario.
 
 ### Problem
 
@@ -38,7 +38,7 @@ Behavior change for existing configurations: an Automatic group now also switche
 
 ## 2. `quayflow status`: full usage for every account
 
-Status: done in `[Unreleased]` (CHANGELOG, Changed). `sim-usage.ps1` checks the status text; it and the weekly balancing scenario of item 1 passed on macOS (39 of 39).
+Status: shipped in v0.5.0 (CHANGELOG 0.5.0, Changed). `sim-usage.ps1` checks the status text; it and the weekly balancing scenario of item 1 passed on macOS (39 of 39).
 
 Do this after item 1, so the status view can show the weekly score.
 

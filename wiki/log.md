@@ -58,3 +58,10 @@ describe 0.5.0; none changed.
 `real-headless.ps1` X1 passed with a real limit (recovered, one switch, one retry, clean output) on Claude Code
 2.1.332, build `21c9889`; the five-hour window reset before X3 and X5, which are not counted. Recorded in `docs/acceptance.md`.
 No page changed: the facts and the recovery page already describe this.
+
+## [2026-11-30] lint | docs review after v0.5.0
+Four reviewers read every published doc and the wiki against the code; each finding was checked before editing.
+Fixed in the docs: the tie-break (lowest binding window, not five-hour room), the 60 s quiet-moment wait of every
+automatic switch, `balanceIdleS` editing, uninstall `--yes` and lanes, API refusal codes, the sign-in line, check
+counts and the 2026-11-30 results in `docs/acceptance.md`, shipped items in `docs/plan.md`. A Mod bug was found
+(the accept review's ignored Wait for idle toggle) and fixed. Pages: components/engine (the process is `quayflow serve`), components/mod, facts/claude-code.

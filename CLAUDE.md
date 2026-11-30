@@ -15,7 +15,7 @@ Read `CHANGELOG.md` first for what changed recently; it is kept accurate.
 | `crates/qf-adapter` | Claude environment files: read/write login under Claude's own locks; `keychain.rs` and `login.rs` `Store` for Claude's macOS Keychain item |
 | `crates/qf-engine` | The engine: state, observe loop, transitions (switches), recovery, journal, HTTP API (`http.rs` routes) |
 | `crates/quayflow` | CLI `quayflow.exe` (`main.rs` HELP lists every command) and `quayflow-bg.exe`; `last.rs` = `quayflow last` |
-| `mod/quayflow/hooks` | The Mod (Claude Code plugin, TypeScript): `register.tsx` hooks, `step.ts` request hook and recovery, `engine.ts` link/handshake, `watcher.ts` event long-poll and status line, `commands.ts` `/quay`, `pane.tsx`/`flows.tsx`/`review.tsx` the pane, `ui.tsx` design kit, `chart.ts` Raster graphics |
+| `mod/quayflow/hooks` | The Mod (Claude Code plugin, TypeScript): `register.tsx` hooks, `step.ts` request hook and recovery, `engine.ts` link/handshake, `watcher.ts` event long-poll and status line, `commands.ts` `/quay`, `pane.tsx`/`groupedit.tsx`/`flows.tsx`/`review.tsx` the pane (`groupedit.tsx` the group editor), `ui.tsx` design kit, `chart.ts` Raster graphics |
 | `shell/Quayflow.psm1` | PowerShell prompt hook for same-terminal Replace |
 | `installer/install.ps1`, `install.sh` | Installers (hash + attestation checks, Mod install, `-Update`/`--update` for `quayflow update`); `test-install.ps1`, `test-install.sh` |
 | `tests/e2e` | Fake-environment suites (CI) and owner-run real-login scripts |
@@ -74,7 +74,7 @@ These come from bugs a full review found that tests and earlier reviews had miss
 - **Before a release**, run the `review` skill; ship with the `release` skill. Record real-login results with the `real-test` skill; keep docs in step with the `docs-sync` skill.
 - **Keep the wiki current** with the `wiki` skill: ingest each review, real-login result, design decision and release; answer "how does X work / why" from `wiki/index.md` first; lint it before a release.
 
-Harness (`.claude/`): `settings.json` (permissions, hooks), `hooks/guard.py` (blocks commands that can touch the live login), `hooks/changelog.py` (reminds when code changed without a CHANGELOG line), `skills/` (`review`, `release`, `real-test`, `docs-sync`), `agents/` (read-only reviewers per area and a `verifier`).
+Harness (`.claude/`): `settings.json` (permissions, hooks), `hooks/guard.py` (blocks commands that can touch the live login), `hooks/changelog.py` (reminds when code changed without a CHANGELOG line), `skills/` (`review`, `release`, `real-test`, `docs-sync`, `wiki`), `agents/` (read-only reviewers per area and a `verifier`).
 
 ## Mod notes
 
