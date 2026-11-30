@@ -1,7 +1,7 @@
 ---
 summary: Bug classes that tests and reviews missed, why they were missed, and the test that now catches each
-sources: [CLAUDE.md, wiki/raw/reviews/2026-11-28-pre-0.5.0.md, crates/qf-policy/src/invariants.rs, crates/qf-engine/tests/engine.rs, installer/test-install.sh]
-updated: 2026-11-28
+sources: [CLAUDE.md, wiki/raw/reviews/2026-11-28-pre-0.5.0.md, tests/e2e/sim-usage.ps1, crates/qf-policy/src/invariants.rs, crates/qf-engine/tests/engine.rs, installer/test-install.sh]
+updated: 2026-11-30
 ---
 
 # Lessons: what tests missed
@@ -19,6 +19,7 @@ past the tests, with the kind of test that now catches it (the `review` skill, "
 | **An error read as "not there"** | Earlier Keychain and file-system paths | Only success was tested | The rule that every outcome of `security`, `gh`, locks and files has a test (`qf-adapter/CLAUDE.md`), with faults in `fake-security.py`; some branches still lack one ([adapter](../components/adapter.md)) |
 | **A race read as a flake** | An engine race, the first flake investigated (root `CLAUDE.md`) | Re-running instead of reading the log | "A flaky test is a bug until shown otherwise"; two-caller tests |
 | **Executing a file just written** | ETXTBSY on Linux running the fake `security` (0.5.0) | Copy-then-exec races with other test threads | Run scripts through their interpreter |
+| **A check that a later step makes true** | The first `sim-usage.ps1` check of recovery's pick by weekly score passed with the old pick (2026-11-30) | It waited for the live login to become the expected account; weekly balancing moved it there after recovery picked the wrong one | Check the decision's own result (`toLabel` of the recovery), and run the check once against the old code to see it fail |
 | **A shell construct that exits dash** | `{ : </dev/tty; }` ends dash at once without a terminal | Tested only with a terminal | `notty` cases in `test-install.sh` under dash and bash |
 
 ## See also

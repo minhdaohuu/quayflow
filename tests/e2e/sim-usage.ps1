@@ -6,7 +6,8 @@ the engine's decisions end to end:
   observation of usage windows and per-model windows (FR-08), suggestion at the threshold and
   accept (FR-07, FR-09), Automatic switching, return to the Preferred account, stale data never
   counted as zero, backoff on a rate-limited usage endpoint, a rejected token, hard-limit
-  recovery with one switch and one retry, concurrent failures sharing one switch, no recovery on
+  recovery with one switch and one retry and its pick by weekly score, concurrent failures
+  sharing one switch, no recovery on
   an unconfirmed limit, the soonest-available account when every account is exhausted
   (FR-15, FR-16), the refresh of an idle account's expiring token, and weekly balancing
   below the threshold (FR-09a) with the windows, resets and weekly scores in quayflow status.
@@ -192,8 +193,22 @@ try {
     # 7. Hard-limit recovery (the Mod's call, made directly)
     # Usage first, then Automatic: enabling Automatic while the live account still reads 95%
     # would switch at once, and a recovery right after a switch shares it by design.
-    Sim @{ $TA = @{ five_hour = 30 }; $TB = @{ five_hour = 92 }; $TC = @{ five_hour = 60 } }
-    Start-Sleep 3  # fresh readings (1 s polling)
+    # Two accounts with room, so the pick is a choice: b has the least usage (10% 5h, 20% 7d),
+    # but a's week is lost sooner (70% left for 2 d = 35%/day against 80% for 6 d = 13%/day).
+    # Recovery picks by weekly score (0.5.0): a, not b. b stops being the home account first, or
+    # Automatic would return home to it as soon as it has room.
+    Qf group preferred Default none | Out-Null
+    Sim @{
+        $TA = @{ five_hour = 40; seven_day = 30; seven_day_reset_s = 172800 }
+        $TB = @{ five_hour = 10; seven_day = 20; seven_day_reset_s = 518400 }
+        # Live c scores the same as a (35%/day): no weekly balance between them before the
+        # recovery (c to a) or after it (a back to c).
+        $TC = @{ five_hour = 60; seven_day = 30; seven_day_reset_s = 172800 }
+    }
+    # b may still be on the slow pace after its 429 in step 6: wait until its new reading is in,
+    # or the pick below would have no choice to make.
+    $fresh = WaitFor { $u = (Acct 'b').usage; $u -and $u.fresh -and ($u.windows | Where-Object { $_.key -eq '5h' -and $_.pct -eq 10 }) } 60
+    Check 'recovery setup: b has a fresh reading with room (10% 5h)' $fresh ((Acct 'b').usage | ConvertTo-Json -Depth 6 -Compress)
     Qf mode automatic --group Default --approve | Out-Null
     Start-Sleep 6  # past cooldown and the concurrent-failure window
     $before = LiveToken
@@ -201,8 +216,11 @@ try {
     Check 'no recovery on an unconfirmed limit (live at 60%)' (-not $r.retry -and -not $r.switched -and (LiveToken) -eq $before) ($r | ConvertTo-Json -Compress)
     $r1 = Recover 'turn-1' 100
     $r2 = Recover 'turn-2' 100
-    Check 'confirmed limit: one switch and one retry' ($r1.retry -and $r1.switched) ($r1 | ConvertTo-Json -Compress)
-    Check 'recovery picks an account with room (a)' (WaitFor { (LiveToken) -eq $TA }) (LiveToken)
+    $switches = (Get-Content (Join-Path $env:QUAYFLOW_HOME 'journal.jsonl') | Select-String '"event":"transition.requested"' | Select-Object -Last 2) -join ' | '
+    Check 'confirmed limit: one switch and one retry' ($r1.retry -and $r1.switched) "$($r1 | ConvertTo-Json -Compress) | last switches: $switches"
+    # The recovery's own target, not only the live login: a later weekly balance from b to a
+    # would make the live login a anyway.
+    Check 'recovery picks by weekly score: a (35%/day), not b with the least usage (13%/day)' ($r1.toLabel -eq 'a' -and (WaitFor { (LiveToken) -eq $TA })) "$(LiveToken) $($r1 | ConvertTo-Json -Compress)"
     Check 'concurrent failure shares the switch (no second switch)' ($r2.retry -and -not $r2.switched) ($r2 | ConvertTo-Json -Compress)
     $r3 = Recover 'turn-1'
     Check 'same request is not retried twice' (-not $r3.retry) ($r3 | ConvertTo-Json -Compress)
