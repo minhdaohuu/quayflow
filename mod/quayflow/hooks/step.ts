@@ -422,6 +422,10 @@ export async function* onStep($: EngineInterface, e: TurnStepInput, next: Stream
   if (next.signal.aborted) return result
   const retryFailed = isFailedRequest(result, false)
   await report($, e, result, !retryFailed, await rateLimits($), startedAt).catch(() => {})
-  if (retryFailed) await postFailure($, e, result, await rateLimits($), false, errorKindOf(result))
+  if (retryFailed) {
+    const after = await rateLimits($)
+    // A failed retry the engine could not take (still out of reach) is posted later.
+    if (!(await postFailure($, e, result, after, false, errorKindOf(result)))) await skip($, e, 'link_off', Date.now(), after)
+  }
   return result
 }

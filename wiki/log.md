@@ -83,3 +83,6 @@ window comes from the engine (`shareWindowS`); skipped failures survive /clear a
 state uses `headroom` and `deferred_closing`; logged agent ids are filtered (`log_tag`). Pages: concepts/recovery.
 Third /code-review: a near-simultaneous failure is shared; a failure the engine took is never retried locally; the
 remembered recovery is per session; the explanation's home state uses the model the engine decides with (none).
+Docs sync after the change: README, Mod README, user guide, tech spec, acceptance, folder CLAUDE.md files; wiki
+concepts/switching, concepts/weekly-balancing, concepts/recovery, facts/claude-code (re-initialization after a
+switch, 2.1.332), lessons/test-gaps (a host that is never briefly away). `quayflow last` counts a late `link_off`.

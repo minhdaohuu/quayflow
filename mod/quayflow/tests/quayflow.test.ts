@@ -770,6 +770,39 @@ describe('a failure while the engine is out of reach right after a switch', () =
     expect(typeof late[0]?.failedAt).toBe('number')
   })
 
+  test('a local retry that fails too is posted later as well', async ($, on) => {
+    const w = world(on, { start: 'failed' })
+    let release: () => void = () => {}
+    const gate = new Promise<void>(resolve => (release = resolve))
+    const calls: string[] = []
+    on('turn.step', async function* (_$, e) {
+      const who = e.agentId ? 'agent' : 'main'
+      calls.push(who)
+      const first = calls.filter(c => c === who).length === 1
+      if (who === 'main' && first) await gate
+      // The main thread fails twice: its retry hits the limit too.
+      return who === 'main' || first ? (calls.length <= 4 ? failed(e) : ok(e)) : ok(e)
+    })
+    await start($, w, false)
+    const main = step($, MAIN)
+    await w.clock.settle()
+    tick()
+    expect((await step($, AGENT)).answer).toBe('done')
+    w.down()
+    release()
+    await w.clock.advance(26_000)
+    const r = await main
+    expect(r.stopReason).toBeNull()
+    expect(calls).toEqual(['main', 'agent', 'agent', 'main'])
+    w.up()
+    await w.clock.advance(61_000)
+    for (const t of ['turn-n', 'turn-o']) {
+      await step($, { ...STEP, turnId: t })
+      await w.clock.settle()
+    }
+    expect(w.bodies('/v1/failure').filter(b => b.skipped).map(b => b.skipped)).toEqual(['retried_locally', 'link_off'])
+  })
+
   test('a request that started after the recovery is not retried; the engine hears of it later', async ($, on) => {
     const w = world(on, { start: 'failed' })
     const calls: string[] = []

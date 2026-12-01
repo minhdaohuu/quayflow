@@ -97,8 +97,20 @@ pub fn summarize(events: &[Value], labels: &HashMap<String, String>, session: &s
     for (id, label) in labels {
         why = why.replace(&format!("#{id}"), label);
     }
-    // A retry that failed too is reported after the decision, without a decision of its own.
-    let retry_failed = retry && mine.iter().any(|e| event(e, "failure.shape") && ts(e) > ts(d));
+    // A retry that failed too is reported after the decision, without a decision of its own. Two
+    // failures the Mod posts late are not one: a cancellation (`aborted`), and an earlier failure
+    // it retried itself on this switch (`retried_locally`). A late `link_off` is a failure at
+    // the limit left to Claude: it counts.
+    let not_a_failure = |e: &Value| {
+        matches!(
+            e.get("skipped").and_then(Value::as_str),
+            Some("aborted" | "retried_locally")
+        )
+    };
+    let retry_failed = retry
+        && mine
+            .iter()
+            .any(|e| event(e, "failure.shape") && !not_a_failure(e) && ts(e) > ts(d));
     let limit_reset = limit
         .as_ref()
         .and_then(|l| l.get("resetsAt").cloned())
@@ -224,6 +236,27 @@ mod tests {
         assert_eq!(v["outcome"], "not_recovered");
         assert!(v["switchedTo"].is_null());
         assert_eq!(v["availableAt"], "2026-11-08T04:00:00Z");
+    }
+
+    #[test]
+    fn a_failure_posted_late_is_not_a_failed_retry() {
+        let mut late = shape(3, "S");
+        late["skipped"] = json!("retried_locally");
+        let v = summarize(
+            &[shape(1, "S"), decision(2, "S", true, true, None), late],
+            &labels(),
+            "S",
+        );
+        assert_eq!(v["outcome"], "recovered");
+        // A later failure at the limit the Mod could not take to the engine is not recovered.
+        let mut off = shape(4, "S");
+        off["skipped"] = json!("link_off");
+        let v = summarize(
+            &[shape(1, "S"), decision(2, "S", true, true, None), off],
+            &labels(),
+            "S",
+        );
+        assert_eq!(v["outcome"], "not_recovered");
     }
 
     #[test]
