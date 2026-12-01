@@ -423,6 +423,12 @@ fn recovery_automatic_switches_once_and_retries_once() {
     let r = e.recover(&req(1));
     assert!(r.retry && r.switched, "{}", r.why);
     assert_eq!(live(&w.env).as_deref(), Some("uuid-personal"));
+    // What is left of the share window since the switch was written.
+    assert!(
+        r.share_window_s.is_some_and(|s| s > 0 && s <= 30),
+        "{:?}",
+        r.share_window_s
+    );
     // Same request again: one recovery per request.
     let again = e.recover(&req(1));
     assert!(!again.retry);
@@ -432,6 +438,62 @@ fn recovery_automatic_switches_once_and_retries_once() {
     let c = e.recover(&other);
     assert!(c.retry && !c.switched, "{}", c.why);
     assert_eq!(live(&w.env).as_deref(), Some("uuid-personal"));
+}
+
+#[test]
+fn a_recovery_target_is_judged_for_the_failed_model_and_the_known_ones() {
+    let w = world();
+    let e = engine_with_accounts(&w);
+    let env = EnvId::default_env();
+    let sonnet = Some("claude-sonnet-5-5");
+    {
+        // No session has reported a model: a sibling that is not known does not count.
+        let inner = e.lock();
+        let m = e.recovery_models(&inner, &env, sonnet);
+        assert_eq!(m.list(), &["claude-sonnet-5-5"]);
+        assert!(!m.unknown());
+        assert!(e.env_models(&inner, &env).unknown());
+        // The failed request's own model not known: every window counts.
+        assert!(e.recovery_models(&inner, &env, None).unknown());
+    }
+    // A known sibling model counts (the switch moves it too).
+    Engine::note_model(&mut e.lock(), SID, None, "claude-opus-5-5");
+    let inner = e.lock();
+    let m = e.recovery_models(&inner, &env, sonnet);
+    assert_eq!(m.list(), &["claude-opus-5-5", "claude-sonnet-5-5"]);
+    assert!(!m.unknown());
+}
+
+#[test]
+fn a_subagents_model_stops_counting_after_a_while() {
+    let w = world();
+    let e = engine_with_accounts(&w);
+    let env = EnvId::default_env();
+    {
+        let mut inner = e.lock();
+        Engine::note_model(&mut inner, SID, None, "claude-sonnet-5-5");
+        Engine::note_model(&mut inner, SID, Some("agent-1"), "claude-opus-5-5");
+        // The subagent's last request was long ago.
+        let old = qf_engine::core::THREAD_MODEL_KEEP_MS + 1_000;
+        inner.session_model.get_mut(SID).unwrap().get_mut("agent-1").unwrap().1 -= old;
+    }
+    let inner = e.lock();
+    assert_eq!(e.env_models(&inner, &env).list(), &["claude-sonnet-5-5"]);
+    drop(inner);
+    // After a restart during a long subagent run, only the subagent reports: the main thread's
+    // model is not known, so every window counts.
+    let e = restart(&w, e);
+    e.step(&StepReport {
+        session_id: SID.into(),
+        ok: true,
+        agent_id: Some("agent-2".into()),
+        model: Some("claude-sonnet-5-5".into()),
+        ..Default::default()
+    });
+    let inner = e.lock();
+    let m = e.env_models(&inner, &env);
+    assert!(m.unknown());
+    assert_eq!(m.list(), &["claude-sonnet-5-5"]);
 }
 
 #[test]
@@ -1079,14 +1141,28 @@ fn plan_check_uses_the_models_of_running_sessions_only() {
             .unavailable_models
             .push("claude-opus-5-5".into());
         // A session that ended (or ran in another environment) reported that model.
-        inner.session_model.insert(DEAD_SID.into(), "claude-opus-5-5".into());
+        Engine::note_model(&mut inner, DEAD_SID, None, "claude-opus-5-5");
     }
     e.tick();
     assert!(
         !e.lock().session_model.contains_key(DEAD_SID),
         "ended sessions are pruned"
     );
-    e.lock().session_model.insert(DEAD_SID.into(), "claude-opus-5-5".into());
+    // A session that reported before its registry lists it counts for the default environment
+    // (the cautious side) until the next tick prunes it.
+    Engine::note_model(&mut e.lock(), DEAD_SID, None, "claude-opus-5-5");
+    let r = e
+        .start_switch(
+            &EnvId::default_env(),
+            &id("uuid-personal"),
+            SwitchHow::Manual,
+            "test",
+            false,
+            true,
+        )
+        .unwrap_err();
+    assert!(r.message.contains("claude-opus-5-5"), "{}", r.message);
+    e.tick();
     let t = e
         .start_switch(
             &EnvId::default_env(),
@@ -1097,8 +1173,9 @@ fn plan_check_uses_the_models_of_running_sessions_only() {
             true,
         )
         .unwrap();
-    assert!(t.state.written(), "a session not running here does not decide");
-    // Back, then the running session reports a model the plan cannot serve: refused.
+    assert!(t.state.written(), "a session not running anywhere does not decide");
+    // Back, then the running session's subagent reports a model the plan cannot serve after
+    // its main thread reported another: refused (each thread's latest model counts).
     e.start_switch(
         &EnvId::default_env(),
         &id("uuid-org"),
@@ -1111,11 +1188,18 @@ fn plan_check_uses_the_models_of_running_sessions_only() {
     e.step(&StepReport {
         session_id: SID.into(),
         ok: true,
+        model: Some("claude-sonnet-5-5".into()),
+        ..Default::default()
+    });
+    e.step(&StepReport {
+        session_id: SID.into(),
+        ok: true,
+        agent_id: Some("sub".into()),
         model: Some("claude-opus-5-5".into()),
         ..Default::default()
     });
-    let r = e
-        .start_switch(
+    let switch = || {
+        e.start_switch(
             &EnvId::default_env(),
             &id("uuid-personal"),
             SwitchHow::Manual,
@@ -1123,8 +1207,19 @@ fn plan_check_uses_the_models_of_running_sessions_only() {
             false,
             true,
         )
-        .unwrap_err();
+    };
+    let r = switch().unwrap_err();
     assert!(r.message.contains("claude-opus-5-5"), "{}", r.message);
+    // `/model sonnet` in the subagent's place: its latest model replaces Opus, and the plan
+    // serves the session again.
+    e.step(&StepReport {
+        session_id: SID.into(),
+        ok: true,
+        agent_id: Some("sub".into()),
+        model: Some("claude-sonnet-5-5".into()),
+        ..Default::default()
+    });
+    assert!(switch().unwrap().state.written());
 }
 
 #[test]
@@ -2612,4 +2707,102 @@ fn failed_steps_and_skipped_failures_are_logged() {
     assert_eq!(shapes[1]["data"]["agent"], "other");
     assert_eq!(shapes[0]["data"]["failedAt"], 42);
     assert!(!logs.iter().any(|l| l.to_string().contains("example.test")));
+}
+
+#[test]
+fn another_models_week_does_not_move_sessions_that_run_another_model() {
+    let w = world();
+    let e = engine_with_accounts(&w);
+    idle_for(&e, 3_600_000);
+    set_mode(&e, "suggest");
+    let h = 3_600_000;
+    // org (live): Sonnet's own week at 95%, everything else low. personal: room, no better week.
+    set_windows(
+        &e,
+        "uuid-org",
+        &[
+            ("5h", 30.0, None),
+            ("7d", 40.0, Some(120 * h)),
+            ("7d:Sonnet", 95.0, Some(120 * h)),
+        ],
+    );
+    set_windows(&e, "uuid-personal", &[("5h", 5.0, None), ("7d", 50.0, Some(144 * h))]);
+    // The running session has not reported its model: every window counts (the cautious side).
+    e.tick();
+    let st = e.state_view(None, None);
+    let sug = st.envs[0].suggestion.clone().expect("a threshold suggestion");
+    assert_eq!(sug.to, id("uuid-personal"));
+    // It runs Opus: Sonnet's week does not limit it, and nothing is suggested.
+    e.step(&StepReport {
+        session_id: SID.into(),
+        ok: true,
+        model: Some("claude-opus-5-5".into()),
+        ..Default::default()
+    });
+    e.tick();
+    let st = e.state_view(None, None);
+    assert!(st.envs[0].suggestion.is_none(), "{:?}", st.envs[0].suggestion);
+    assert!(st.envs[0].decision.contains("below 85%"), "{}", st.envs[0].decision);
+    // The explanation judges with the same models: org is live at 40%, not 95%.
+    let v = api(&e, "GET", "/v1/explain", "", json!({}));
+    let org = v["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["account"] == id("uuid-org").0)
+        .unwrap()
+        .clone();
+    assert_eq!(org["pct"], 40.0, "{org}");
+    // The models are kept in memory only: after a restart every window counts again until the
+    // session's next request.
+    let e = restart(&w, e);
+    set_mode(&e, "suggest");
+    idle_for(&e, 3_600_000);
+    set_windows(
+        &e,
+        "uuid-org",
+        &[
+            ("5h", 30.0, None),
+            ("7d", 40.0, Some(120 * h)),
+            ("7d:Sonnet", 95.0, Some(120 * h)),
+        ],
+    );
+    set_windows(&e, "uuid-personal", &[("5h", 5.0, None), ("7d", 50.0, Some(144 * h))]);
+    e.tick();
+    assert!(
+        e.state_view(None, None).envs[0].suggestion.is_some(),
+        "unknown after a restart"
+    );
+    e.step(&StepReport {
+        session_id: SID.into(),
+        ok: true,
+        model: Some("claude-opus-5-5".into()),
+        ..Default::default()
+    });
+    e.tick();
+    assert!(e.state_view(None, None).envs[0].suggestion.is_none());
+    // `/model sonnet`: the main thread's latest model replaces the earlier one.
+    e.step(&StepReport {
+        session_id: SID.into(),
+        ok: true,
+        model: Some("claude-sonnet-5-5".into()),
+        ..Default::default()
+    });
+    e.tick();
+    assert!(
+        e.state_view(None, None).envs[0].suggestion.is_some(),
+        "Sonnet's week counts now"
+    );
+    // A subagent on Opus adds its model; the main thread's stays.
+    e.step(&StepReport {
+        session_id: SID.into(),
+        ok: true,
+        agent_id: Some("agent-1".into()),
+        model: Some("claude-opus-5-5".into()),
+        ..Default::default()
+    });
+    let inner = e.lock();
+    let models = e.env_models(&inner, &EnvId::default_env());
+    assert_eq!(models.list(), &["claude-opus-5-5", "claude-sonnet-5-5"]);
+    assert!(!models.unknown());
 }

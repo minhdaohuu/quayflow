@@ -86,3 +86,9 @@ remembered recovery is per session; the explanation's home state uses the model 
 Docs sync after the change: README, Mod README, user guide, tech spec, acceptance, folder CLAUDE.md files; wiki
 concepts/switching, concepts/weekly-balancing, concepts/recovery, facts/claude-code (re-initialization after a
 switch, 2.1.332), lessons/test-gaps (a host that is never briefly away). `quayflow last` counts a late `link_off`.
+
+## [2026-12-01] ingest | model-aware decisions
+Decision record [2026-12-01](raw/decisions/2026-12-01-model-aware-decisions.md): `decide` judged every per-model
+weekly window; it now uses the running sessions' models (`Models`, `Engine::env_models`, each thread's latest;
+`Engine::recovery_models` for a recovery's target). Two review rounds on the same day. Pages: concepts/switching,
+components/policy (30,000 generated situations with model sets).

@@ -212,6 +212,9 @@ pub struct CanaryRun {
     pub steps: Vec<Value>,
 }
 
+/// How long a subagent's or teammate's model counts for its session after its last request.
+pub const THREAD_MODEL_KEEP_MS: i64 = 30 * 60_000;
+
 pub struct Inner {
     pub config: Config,
     pub observations: Vec<Observation>,
@@ -229,8 +232,11 @@ pub struct Inner {
     /// (method path requestId) -> response; None while the first request is still running.
     pub request_cache: VecDeque<(String, Option<Value>)>,
     pub activity: VecDeque<ActivityItem>,
-    /// Last model a session reported.
-    pub session_model: HashMap<String, String>,
+    /// Session id -> thread ("" for the main thread, else the subagent or teammate id) -> the
+    /// model its last request used and when, as reported to `/v1/step` and `/v1/recover`;
+    /// dropped when the session ends. In memory only: after a restart every model is unknown
+    /// until each session's next request.
+    pub session_model: HashMap<String, HashMap<String, (String, i64)>>,
     /// macOS: session id -> (the Keychain service it reads, whether it uses a separate login
     /// store through CLAUDE_SECURESTORAGE_CONFIG_DIR, when it said so), from its handshake.
     pub session_keychain: HashMap<String, (String, bool, i64)>,
@@ -569,7 +575,78 @@ impl Engine {
         names.iter().filter_map(|n| cfg.group(n)).collect()
     }
 
-    pub fn ctx<'a>(inner: &'a Inner, env: &EnvId, model: Option<&'a str>) -> Option<qf_policy::Ctx<'a>> {
+    /// Records the model a request of a session's thread used (`agent_id` None: its main
+    /// thread). Each thread keeps only its latest model (`/model` changes it); a subagent or
+    /// teammate that has made no request for [`THREAD_MODEL_KEEP_MS`] is dropped.
+    pub fn note_model(inner: &mut Inner, session_id: &str, agent_id: Option<&str>, model: &str) {
+        let now = now_ms();
+        let threads = inner.session_model.entry(session_id.to_string()).or_default();
+        threads.retain(|t, (_, at)| t.is_empty() || now - *at < THREAD_MODEL_KEEP_MS);
+        threads.insert(agent_id.unwrap_or_default().to_string(), (model.to_string(), now));
+    }
+
+    /// The models the sessions running in `env` use (the latest of their main thread, and of
+    /// each subagent or teammate that made a request in the last [`THREAD_MODEL_KEEP_MS`]): what
+    /// a proactive decision is for (a switch moves all of them). A session that reported before
+    /// the registry lists it belongs to the default environment, as in
+    /// [`Engine::env_of_session`] (the tick prunes those before it decides, so this counts for a
+    /// recovery, the explanation, an accept or a switch between ticks). A session whose main
+    /// thread has not reported a model yet (since it started, or since the engine did) makes the
+    /// models unknown, as does no session at all.
+    pub fn env_models<'a>(&self, inner: &'a Inner, env: &EnvId) -> qf_model::Models<'a> {
+        let Some(st) = inner.envs.get(env) else {
+            return qf_model::Models::any();
+        };
+        let now = now_ms();
+        let mut items: Vec<Option<&'a str>> = vec![];
+        let mut add = |sid: &str| {
+            let threads = inner.session_model.get(sid);
+            // A session whose main thread has not reported is not fully known, even when a
+            // subagent has (an engine restarted during a long subagent run).
+            if threads.is_none_or(|t| !t.contains_key("")) {
+                items.push(None);
+            }
+            items.extend(
+                threads
+                    .into_iter()
+                    .flatten()
+                    .filter(|(t, (_, at))| t.is_empty() || now - *at < THREAD_MODEL_KEEP_MS)
+                    .map(|(_, (m, _))| Some(m.as_str())),
+            );
+        };
+        for s in &st.sessions {
+            add(&s.session_id);
+        }
+        if *env == self.default_env.id {
+            let listed = |sid: &str| {
+                inner
+                    .envs
+                    .values()
+                    .any(|e| e.sessions.iter().any(|s| s.session_id == sid))
+            };
+            for sid in inner.session_model.keys().filter(|sid| !listed(sid)) {
+                add(sid);
+            }
+        }
+        qf_model::Models::of(items)
+    }
+
+    /// The models a recovery's target is judged for: the failed request's, and every known
+    /// model of the environment's sessions (the switch moves them all, and its plan check covers
+    /// them). A sibling session whose model is not known does not count here: it must not turn
+    /// an account with room for the failed request into an exhausted one. The failed request's
+    /// model unknown: every window applies.
+    pub fn recovery_models<'a>(&self, inner: &'a Inner, env: &EnvId, model: Option<&'a str>) -> qf_model::Models<'a> {
+        match model {
+            None => qf_model::Models::any(),
+            Some(m) => {
+                let env_models = self.env_models(inner, env);
+                qf_model::Models::of(env_models.list().iter().map(|k| Some(*k)).chain([Some(m)]))
+            }
+        }
+    }
+
+    pub fn ctx<'a>(inner: &'a Inner, env: &EnvId, models: qf_model::Models<'a>) -> Option<qf_policy::Ctx<'a>> {
         let st = inner.envs.get(env)?;
         let now = now_ms();
         Some(qf_policy::Ctx {
@@ -584,7 +661,7 @@ impl Engine {
             tuning: &inner.config.tuning,
             pin: st.pin.as_ref(),
             last_proactive_switch: st.last_proactive,
-            model,
+            models,
             busy_transition: st.blocking_transition(),
             idle_ms: now.saturating_sub(st.active_at).max(0),
         })
@@ -1490,7 +1567,7 @@ impl Engine {
         }
         let governing = Engine::governing(&inner, env);
         let mode = qf_policy::effective_mode(&governing);
-        let Some(ctx) = Engine::ctx(&inner, env, None) else {
+        let Some(ctx) = Engine::ctx(&inner, env, self.env_models(&inner, env)) else {
             return;
         };
         let decision = qf_policy::proactive(&ctx);

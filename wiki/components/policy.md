@@ -20,7 +20,7 @@ switch), decide. Rules: [qf-policy/CLAUDE.md](../../crates/qf-policy/CLAUDE.md).
 
 ## How it is tested
 
-[invariants.rs](../../crates/qf-policy/src/invariants.rs) generates 20,000 situations and checks
+[invariants.rs](../../crates/qf-policy/src/invariants.rs) generates 30,000 situations (with model sets: unknown, one model, two) and checks
 the project rules in `check()`. A failure prints its seed (`QF_INVARIANT_SEED=<n>`). The generator's
 value lists matter: the margin-0 loop in 0.5.0 was invisible until readings equal to thresholds were
 added ([lessons](../lessons/test-gaps.md)). A new decision gets a rule in `check()`, not only an example test.

@@ -3,7 +3,7 @@
 //! No I/O; every input comes in through [`Ctx`].
 
 use qf_model::{
-    Account, AccountId, Group, Health, ManagedLogin, Mode, Observation, Pin, Rank, SessionInfo, Tuning, Window,
+    Account, AccountId, Group, Health, ManagedLogin, Mode, Models, Observation, Pin, Rank, SessionInfo, Tuning, Window,
 };
 
 /// Everything a decision needs, for one credential environment.
@@ -24,8 +24,9 @@ pub struct Ctx<'a> {
     pub pin: Option<&'a Pin>,
     /// Time of the last proactive switch in this environment.
     pub last_proactive_switch: Option<i64>,
-    /// Session's current model, when known (plan compatibility, per-model windows).
-    pub model: Option<&'a str>,
+    /// The models the decision is for (plan compatibility, per-model windows): the session's
+    /// for a recovery, the running sessions' for a proactive decision ([`Models`]).
+    pub models: Models<'a>,
     /// Another operation (transition) is pending in the environment.
     pub busy_transition: bool,
     /// How long the environment has been idle (no busy session, no request), in ms.
@@ -155,7 +156,7 @@ impl<'a> Ctx<'a> {
         if age > self.fresh_limit_s(id) {
             return Err(Exclusion::Stale { age_s: age });
         }
-        let w = o.binding_for(self.model).ok_or(Exclusion::NoObservation)?;
+        let w = o.binding_for(&self.models).ok_or(Exclusion::NoObservation)?;
         Ok((o, w))
     }
 
@@ -187,9 +188,10 @@ impl<'a> Ctx<'a> {
             Health::RefreshRejected | Health::VaultError => return Err(Exclusion::Health(account.health)),
             _ => {}
         }
-        if let Some(model) = self.model {
+        // A switch moves every running session: the plan must serve each of their models.
+        for model in self.models.list() {
             if account.unavailable_models.iter().any(|m| m.eq_ignore_ascii_case(model)) {
-                return Err(Exclusion::PlanIncompatible { model: model.into() });
+                return Err(Exclusion::PlanIncompatible { model: (*model).into() });
             }
         }
         Ok(account)
@@ -248,11 +250,11 @@ fn by_pct(a: &&Window, b: &&Window) -> std::cmp::Ordering {
 
 /// The fullest weekly window that applies to the model, when it resets within [`CLOSING_HOURS`]
 /// (a known, future reset). Its unused allowance is lost at that reset.
-pub fn closing_week<'o>(o: &'o Observation, model: Option<&str>, now: i64) -> Option<&'o Window> {
+pub fn closing_week<'o>(o: &'o Observation, models: &Models, now: i64) -> Option<&'o Window> {
     let w = o
         .windows
         .iter()
-        .filter(|w| is_weekly(w) && window_applies(w, model))
+        .filter(|w| is_weekly(w) && models.applies(w))
         .max_by(by_pct)?;
     let reset = w.resets_at.filter(|r| *r > now)?;
     ((reset - now) as f64 <= CLOSING_HOURS * 3_600_000.0).then_some(w)
@@ -262,22 +264,22 @@ pub fn closing_week<'o>(o: &'o Observation, model: Option<&str>, now: i64) -> Op
 /// the model, where a closing week counts only once it reaches the hard limit. The live account is
 /// left when this window reaches the trigger, so a closing week is used up to the hard limit, and
 /// accounts are ranked by it. `None` when a closing week below the limit is the only window.
-pub fn lead_window<'o>(o: &'o Observation, model: Option<&str>, now: i64, hard: f64) -> Option<&'o Window> {
-    let closing = closing_week(o, model, now).filter(|c| c.pct < hard);
+pub fn lead_window<'o>(o: &'o Observation, models: &Models, now: i64, hard: f64) -> Option<&'o Window> {
+    let closing = closing_week(o, models, now).filter(|c| c.pct < hard);
     o.windows
         .iter()
-        .filter(|w| window_applies(w, model) && !closing.is_some_and(|c| std::ptr::eq(c, *w)))
+        .filter(|w| models.applies(w) && !closing.is_some_and(|c| std::ptr::eq(c, *w)))
         .max_by(by_pct)
 }
 
 /// The level of [`lead_window`]: its percent and key, or 0% of the closing week when that is the
 /// only window (nothing else limits the account until that week is used up).
-pub fn lead_level(o: &Observation, model: Option<&str>, now: i64, hard: f64) -> (f64, String) {
-    match lead_window(o, model, now, hard) {
+pub fn lead_level(o: &Observation, models: &Models, now: i64, hard: f64) -> (f64, String) {
+    match lead_window(o, models, now, hard) {
         Some(w) => (w.pct, w.key.clone()),
         None => (
             0.0,
-            closing_week(o, model, now)
+            closing_week(o, models, now)
                 .map(|w| w.key.clone())
                 .unwrap_or_else(|| "5h".into()),
         ),
@@ -286,10 +288,10 @@ pub fn lead_level(o: &Observation, model: Option<&str>, now: i64, hard: f64) -> 
 
 /// The level to show for an account: its [`lead_window`], or its closing week when that is the
 /// only window (never "0%").
-pub fn shown_level(o: &Observation, model: Option<&str>, now: i64, hard: f64) -> (f64, String) {
-    match lead_window(o, model, now, hard).or_else(|| closing_week(o, model, now)) {
+pub fn shown_level(o: &Observation, models: &Models, now: i64, hard: f64) -> (f64, String) {
+    match lead_window(o, models, now, hard).or_else(|| closing_week(o, models, now)) {
         Some(w) => (w.pct, w.key.clone()),
-        None => lead_level(o, model, now, hard),
+        None => lead_level(o, models, now, hard),
     }
 }
 
@@ -300,8 +302,8 @@ pub fn closing_hold<'a>(ctx: &Ctx<'a>) -> Option<&'a Window> {
     let (o, _) = ctx.fresh_binding(ctx.live?).ok()?;
     let hard = ctx.tuning.hard_limit_pct;
     let trigger = effective_threshold(&ctx.governing).min(hard);
-    let (lead, _) = lead_level(o, ctx.model, ctx.now, hard);
-    closing_week(o, ctx.model, ctx.now).filter(|w| w.pct < hard && lead < trigger)
+    let (lead, _) = lead_level(o, &ctx.models, ctx.now, hard);
+    closing_week(o, &ctx.models, ctx.now).filter(|w| w.pct < hard && lead < trigger)
 }
 
 /// The fullest a closing week may be and still be worth a switch: [`CLOSING_MIN_ROOM`] left, and
@@ -313,18 +315,12 @@ pub fn closing_max(hard: f64) -> f64 {
 /// Whether a reading leaves room for a switch: every window that applies to the model at or below
 /// `max_pct`, except a closing week, which may be fuller as long as [`CLOSING_MIN_ROOM`] is left;
 /// all of them below the hard limit. `Err`: the first window that does not, with what it needed.
-pub fn headroom(
-    o: &Observation,
-    model: Option<&str>,
-    now: i64,
-    hard: f64,
-    max_pct: f64,
-) -> Result<(), (f64, String, f64)> {
-    let closing = closing_week(o, model, now);
+pub fn headroom(o: &Observation, models: &Models, now: i64, hard: f64, max_pct: f64) -> Result<(), (f64, String, f64)> {
+    let closing = closing_week(o, models, now);
     let max_pct = max_pct.min(hard - 0.0001);
     // A gate above 97% (threshold 100, or recovery's fallback) still admits it as any window.
     let closing_max = closing_max(hard).max(max_pct);
-    for w in o.windows.iter().filter(|w| window_applies(w, model)) {
+    for w in o.windows.iter().filter(|w| models.applies(w)) {
         let cap = if closing.is_some_and(|c| std::ptr::eq(c, w)) {
             closing_max
         } else {
@@ -438,13 +434,13 @@ pub fn explain_all(ctx: &Ctx) -> Vec<(AccountId, Result<String, Exclusion>)> {
                         window: w.key.clone(),
                     });
                 }
-                if let Err((pct, window, needed)) = headroom(o, ctx.model, ctx.now, hard, threshold - margin) {
+                if let Err((pct, window, needed)) = headroom(o, &ctx.models, ctx.now, hard, threshold - margin) {
                     return Err(Exclusion::NoHeadroom { pct, window, needed });
                 }
                 let week = weekly_score(o, ctx.now)
                     .map(|s| format!("; weekly {:.0}%/day", s * 24.0))
                     .unwrap_or_default();
-                let closing = closing_week(o, ctx.model, ctx.now)
+                let closing = closing_week(o, &ctx.models, ctx.now)
                     .map(|c| {
                         format!(
                             "; week closes in {} with {:.0}% left",
@@ -454,7 +450,7 @@ pub fn explain_all(ctx: &Ctx) -> Vec<(AccountId, Result<String, Exclusion>)> {
                     })
                     .unwrap_or_default();
                 // An account whose only window is a closing week shows that week, never "0%".
-                let (pct, key) = shown_level(o, ctx.model, ctx.now, hard);
+                let (pct, key) = shown_level(o, &ctx.models, ctx.now, hard);
                 Ok(format!(
                     "{pct:.0}% {} ({} old){week}{closing}",
                     qf_model::window_name(&key),
@@ -478,13 +474,13 @@ fn candidates(ctx: &Ctx, max_pct: f64) -> Vec<Candidate> {
             continue;
         }
         if let Ok((o, w)) = ctx.fresh_binding(g) {
-            if w.pct < hard && headroom(o, ctx.model, ctx.now, hard, max_pct).is_ok() {
+            if w.pct < hard && headroom(o, &ctx.models, ctx.now, hard, max_pct).is_ok() {
                 // A closing week is left out of the ranking only while it is worth a switch (at least
                 // `CLOSING_MIN_ROOM` left); with less, the account ranks by its fullest window, so a
                 // sliver of a week never puts it ahead of accounts with real room.
-                let usable = closing_week(o, ctx.model, ctx.now).filter(|c| c.pct <= closing_max(hard));
+                let usable = closing_week(o, &ctx.models, ctx.now).filter(|c| c.pct <= closing_max(hard));
                 let (pct, window) = match usable {
-                    Some(_) => lead_level(o, ctx.model, ctx.now, hard),
+                    Some(_) => lead_level(o, &ctx.models, ctx.now, hard),
                     None => (w.pct, w.key.clone()),
                 };
                 out.push(Candidate {
@@ -589,8 +585,8 @@ pub fn proactive(ctx: &Ctx) -> Proactive {
     let target_max = (threshold - margin).min(trigger - 0.0001);
     // The live account is measured by its lead window: a closing week counts only at the hard
     // limit, so the rest of a week about to reset is used before moving on.
-    let (lead_pct, lead_key) = lead_level(live_obs, ctx.model, ctx.now, hard);
-    let live_closing = closing_week(live_obs, ctx.model, ctx.now).filter(|w| w.pct < hard);
+    let (lead_pct, lead_key) = lead_level(live_obs, &ctx.models, ctx.now, hard);
+    let live_closing = closing_week(live_obs, &ctx.models, ctx.now).filter(|w| w.pct < hard);
     let closing_text = live_closing
         .map(|w| {
             format!(
@@ -608,12 +604,12 @@ pub fn proactive(ctx: &Ctx) -> Proactive {
     if let Some(home) = effective_home(&ctx.governing).filter(|_| closing_hold(ctx).is_none()) {
         if home != live && ctx.permitted(home).is_ok() {
             if let Ok((ho, hw)) = ctx.fresh_binding(home) {
-                if hw.pct < hard && headroom(ho, ctx.model, ctx.now, hard, target_max).is_ok() {
+                if hw.pct < hard && headroom(ho, &ctx.models, ctx.now, hard, target_max).is_ok() {
                     if let Some(left) = cooldown_left {
                         return Proactive::None(format!("return home waits for cooldown ({} s)", left / 1000));
                     }
                     let home_label = ctx.account(home).map(|a| a.label.as_str()).unwrap_or("?");
-                    let (hp, hk) = shown_level(ho, ctx.model, ctx.now, hard);
+                    let (hp, hk) = shown_level(ho, &ctx.models, ctx.now, hard);
                     return Proactive::Switch {
                         to: home.clone(),
                         reason: format!(
@@ -629,7 +625,7 @@ pub fn proactive(ctx: &Ctx) -> Proactive {
     }
 
     // Shown: the closing week itself when it is the only window, never "0%".
-    let (shown_pct, shown_key) = shown_level(live_obs, ctx.model, ctx.now, hard);
+    let (shown_pct, shown_key) = shown_level(live_obs, &ctx.models, ctx.now, hard);
     if lead_pct < trigger {
         let below = format!(
             "{live_label} at {shown_pct:.0}% {} ({} old), below {trigger:.0}%{closing_text}",
@@ -815,23 +811,14 @@ pub enum RecoveryTarget {
 /// When an account becomes available: the latest reset among its exhausted windows.
 /// `None` when an exhausted window has no known reset time.
 pub fn available_at(o: &Observation, hard: f64, now: i64) -> Option<i64> {
-    available_at_for(o, hard, now, None)
-}
-
-/// Whether a window limits requests for `model`: 5h, 7d and the model's own weekly window
-/// (every per-model window when the model is unknown), as in `Observation::binding_for`.
-fn window_applies(w: &Window, model: Option<&str>) -> bool {
-    match (w.key.strip_prefix("7d:"), model) {
-        (Some(m), Some(model)) => qf_model::model_matches(m, model),
-        _ => true,
-    }
+    available_at_for(o, hard, now, &Models::any())
 }
 
 /// [`available_at`] counting only the windows that apply to the session's model: an
 /// exhausted weekly window of another model does not delay this session.
-pub fn available_at_for(o: &Observation, hard: f64, now: i64, model: Option<&str>) -> Option<i64> {
+pub fn available_at_for(o: &Observation, hard: f64, now: i64, models: &Models) -> Option<i64> {
     let mut latest = now;
-    for w in o.windows.iter().filter(|w| w.pct >= hard && window_applies(w, model)) {
+    for w in o.windows.iter().filter(|w| w.pct >= hard && models.applies(w)) {
         latest = latest.max(w.resets_at?);
     }
     Some(latest)
@@ -841,9 +828,9 @@ pub fn available_at_for(o: &Observation, hard: f64, now: i64, model: Option<&str
 /// the latest future reset among its exhausted windows. `None` (unknown, possibly far) when
 /// its observation shows no exhausted window with a future reset (it predates the limit, or
 /// the reset has passed and the limit was hit again) or an exhausted window has no reset time.
-fn live_limited_until(o: &Observation, hard: f64, now: i64, model: Option<&str>) -> Option<i64> {
+fn live_limited_until(o: &Observation, hard: f64, now: i64, models: &Models) -> Option<i64> {
     let mut latest = None;
-    for w in o.windows.iter().filter(|w| w.pct >= hard && window_applies(w, model)) {
+    for w in o.windows.iter().filter(|w| w.pct >= hard && models.applies(w)) {
         match w.resets_at {
             Some(r) if r > now => latest = Some(latest.map_or(r, |l: i64| l.max(r))),
             Some(_) => {}
@@ -918,10 +905,10 @@ pub fn recovery_target(ctx: &Ctx) -> RecoveryTarget {
             continue;
         }
         let Some(o) = ctx.observation(id) else { continue };
-        if !o.windows.iter().any(|w| w.pct >= hard && window_applies(w, ctx.model)) {
+        if !o.windows.iter().any(|w| w.pct >= hard && ctx.models.applies(w)) {
             continue;
         }
-        if let Some(at) = available_at_for(o, hard, ctx.now, ctx.model) {
+        if let Some(at) = available_at_for(o, hard, ctx.now, &ctx.models) {
             if best.as_ref().is_none_or(|(_, b)| at < *b) {
                 best = Some((id.clone(), at));
             }
@@ -933,7 +920,7 @@ pub fn recovery_target(ctx: &Ctx) -> RecoveryTarget {
     let live_at = ctx
         .live
         .and_then(|l| ctx.observation(l))
-        .and_then(|o| live_limited_until(o, hard, ctx.now, ctx.model));
+        .and_then(|o| live_limited_until(o, hard, ctx.now, &ctx.models));
     match best {
         Some((id, at)) if live_at.is_none_or(|l| at < l) => RecoveryTarget::Soonest { id, available_at: at },
         Some(_) => {

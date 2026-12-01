@@ -332,7 +332,7 @@ export type RecoverResponse = {
   toLabel?: string | null
   why: string
   transition?: string | null
-  /** With a switch: how long after it (s) the engine retries a concurrent failure on it. */
+  /** With a switch: how long from now (s) the engine still retries a concurrent failure on it. */
   shareWindowS?: number
 }
 

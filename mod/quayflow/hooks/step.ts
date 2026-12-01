@@ -279,6 +279,14 @@ function atLimit(limits: SessionRateLimitWire[]): boolean {
   return limits.some(l => typeof l.percentUsed === 'number' && l.percentUsed >= 100)
 }
 
+/**
+ * Whether a failure may be a usage limit: the readings show one, or there are none (the engine
+ * confirms from its own reading then), and it is not another known kind (sign-in, missing model).
+ */
+function mayBeLimit(limits: SessionRateLimitWire[], errorKind: string | undefined): boolean {
+  return !errorKind && (atLimit(limits) || !limits.some(l => typeof l.percentUsed === 'number'))
+}
+
 /** A cancelled request that had failed at a usage limit (a plain cancellation is not noted). */
 async function noteAborted($: EngineInterface, e: StepEvent, failedAt: number): Promise<void> {
   const limits = await rateLimits($)
@@ -387,14 +395,16 @@ export async function* onStep($: EngineInterface, e: TurnStepInput, next: Stream
     // is retried here.
     if (answer === 'unreachable' && !posted) {
       rec = await shareLocally($, startedAt, errorKind, limits)
-      await skip($, e, rec ? 'retried_locally' : 'link_off', failedAt, limits)
+      // Kept for the engine only when it may be a usage limit: another failure is none of
+      // Quayflow's business.
+      if (rec || mayBeLimit(limits, errorKind)) await skip($, e, rec ? 'retried_locally' : 'link_off', failedAt, limits)
     }
   } else {
     // Quayflow is off on purpose (stopped, no consent, an incompatible engine): nothing to do.
     if (!startable()) return result
     // The engine cannot be reached: only a switch already made for a concurrent failure is shared.
     rec = await shareLocally($, startedAt, errorKind, limits)
-    await skip($, e, rec ? 'retried_locally' : 'link_off', failedAt, limits)
+    if (rec || mayBeLimit(limits, errorKind)) await skip($, e, rec ? 'retried_locally' : 'link_off', failedAt, limits)
     if (!rec) {
       // Said only for a usage limit: another failure is none of Quayflow's business.
       if (atLimit(limits)) uiLog($, "Quayflow: the request ended at a usage limit while the engine could not be reached; Claude's own result stands.")

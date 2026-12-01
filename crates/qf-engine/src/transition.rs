@@ -94,15 +94,9 @@ impl Engine {
                 ));
             }
             // Permissions: every running session's group, managed login, health, plan. The plan
-            // must serve the model of every session running in this environment.
-            let models = running_models(&inner, env);
-            let checks: Vec<Option<&str>> = if models.is_empty() {
-                vec![None]
-            } else {
-                models.iter().map(|m| Some(m.as_str())).collect()
-            };
-            for model in checks {
-                let ctx = Engine::ctx(&inner, env, model).expect("env");
+            // must serve every model the sessions running in this environment use.
+            {
+                let ctx = Engine::ctx(&inner, env, self.env_models(&inner, env)).expect("env");
                 if let Err(ex) = ctx.permitted(to) {
                     let blocker = ctx.blocker(to).cloned();
                     let mut r = Refusal::new("refused", format!("{}: {}", account.label, ex.explain()));
@@ -449,12 +443,15 @@ impl Engine {
         else {
             return;
         };
-        let pin_reset = inner
-            .observations
-            .iter()
-            .find(|o| o.account == t.to)
-            .and_then(|o| o.binding())
-            .and_then(|w| w.resets_at);
+        let pin_reset = {
+            let models = self.env_models(&inner, env);
+            inner
+                .observations
+                .iter()
+                .find(|o| o.account == t.to)
+                .and_then(|o| o.binding_for(&models))
+                .and_then(|w| w.resets_at)
+        };
         let pin_until = qf_policy::pin_until(now, &inner.config.tuning, pin_reset);
         let st = inner.envs.get_mut(env).expect("env");
         st.live = Some(t.to.clone());
@@ -553,7 +550,7 @@ impl Engine {
     pub fn step(&self, r: &StepReport) -> StepResponse {
         let mut inner = self.lock();
         if let Some(m) = &r.model {
-            inner.session_model.insert(r.session_id.clone(), m.clone());
+            Engine::note_model(&mut inner, &r.session_id, r.agent_id.as_deref(), m);
         }
         if r.ok {
             inner.progressed.insert(r.session_id.clone(), true);
@@ -737,23 +734,6 @@ impl Engine {
             .find(|t| t.id == tid)
             .and_then(|t| t.written_at)
     }
-}
-
-/// Models last reported by the sessions currently running in `env` (sorted, distinct).
-pub fn running_models(inner: &Inner, env: &EnvId) -> Vec<String> {
-    let mut models: Vec<String> = inner
-        .envs
-        .get(env)
-        .map(|st| {
-            st.sessions
-                .iter()
-                .filter_map(|s| inner.session_model.get(&s.session_id).cloned())
-                .collect()
-        })
-        .unwrap_or_default();
-    models.sort();
-    models.dedup();
-    models
 }
 
 /// The first 8 characters of `s` (char-safe).

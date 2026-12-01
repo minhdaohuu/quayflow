@@ -829,6 +829,58 @@ describe('a failure while the engine is out of reach right after a switch', () =
     expect(w.bodies('/v1/failure').filter(b => b.skipped).map(b => b.skipped)).toEqual(['link_off'])
   })
 
+  test('a failure below the limit while the engine is out of reach is not kept for it', async ($, on) => {
+    let pct = 100
+    const w = world(on, { start: 'failed', usagePct: () => pct })
+    const calls: string[] = []
+    on('turn.step', async function* (_$, e) {
+      calls.push(e.agentId ? 'agent' : 'main')
+      return e.agentId && calls.length === 1 ? failed(e) : e.agentId ? ok(e) : failed(e)
+    })
+    await start($, w, false)
+    expect((await step($, AGENT)).answer).toBe('done')
+    pct = 40
+    w.down()
+    tick()
+    const pending = step($, MAIN)
+    await w.clock.advance(40_000)
+    expect((await pending).stopReason).toBeNull()
+    w.up()
+    await w.clock.advance(61_000)
+    for (const t of ['turn-n', 'turn-o']) {
+      await step($, { ...STEP, turnId: t })
+      await w.clock.settle()
+    }
+    expect(w.bodies('/v1/failure').filter(b => b.skipped)).toEqual([])
+  })
+
+  test('a failure with no usage readings while the engine is out of reach is kept for it (it may be a limit)', async ($, on) => {
+    let pct: number | null = 100
+    const w = world(on, { start: 'failed', usagePct: () => pct })
+    const calls: string[] = []
+    on('turn.step', async function* (_$, e) {
+      calls.push(e.agentId ? 'agent' : 'main')
+      return e.agentId && calls.length === 1 ? failed(e) : e.agentId ? ok(e) : failed(e)
+    })
+    await start($, w, false)
+    expect((await step($, AGENT)).answer).toBe('done')
+    pct = null
+    w.down()
+    tick()
+    const pending = step($, MAIN)
+    await w.clock.advance(40_000)
+    expect((await pending).stopReason).toBeNull()
+    // Not shared locally (nothing shows the limit), but the engine hears of it later.
+    expect(calls).toEqual(['agent', 'agent', 'main'])
+    w.up()
+    await w.clock.advance(61_000)
+    for (const t of ['turn-n', 'turn-o']) {
+      await step($, { ...STEP, turnId: t })
+      await w.clock.settle()
+    }
+    expect(w.bodies('/v1/failure').filter(b => b.skipped).map(b => b.skipped)).toEqual(['link_off'])
+  })
+
   for (const lost of ['/v1/step', '/v1/failure'] as const) {
     const heard = lost === '/v1/failure'
     test(`the engine lost after ${lost}: ${heard ? 'it heard of the failure and may have decided; no retry here' : 'it heard of nothing; the switch made is shared'}`, async ($, on) => {

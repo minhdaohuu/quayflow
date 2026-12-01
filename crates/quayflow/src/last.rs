@@ -62,13 +62,17 @@ fn fullest(shape: &Value) -> Option<(String, f64, Option<String>)> {
 pub fn summarize(events: &[Value], labels: &HashMap<String, String>, session: &str) -> Value {
     let mine: Vec<&Value> = events.iter().filter(|e| session_of(e) == Some(session)).collect();
     let ts = |e: &Value| e.get("ts").and_then(Value::as_i64).unwrap_or(0);
+    // When a failure happened: a failure posted late carries its own time (`failedAt`).
+    let failed = |e: &Value| e.get("failedAt").and_then(Value::as_i64).unwrap_or_else(|| ts(e));
     let event = |e: &Value, n: &str| e.get("event").and_then(Value::as_str) == Some(n);
     let decision = mine.iter().rev().find(|e| event(e, "recovery.decision")).copied();
     let at = decision.map(ts);
+    // The failure the decision was made for: the latest that failed before it (a failure posted
+    // late sits after the decision in the journal). Ties go to the later record.
     let shape = mine
         .iter()
-        .rev()
-        .find(|e| event(e, "failure.shape") && at.is_none_or(|t| ts(e) <= t))
+        .filter(|e| event(e, "failure.shape") && at.is_none_or(|t| failed(e) <= t))
+        .max_by_key(|e| failed(e))
         .copied();
     if decision.is_none() && shape.is_none() {
         return json!({
@@ -110,7 +114,7 @@ pub fn summarize(events: &[Value], labels: &HashMap<String, String>, session: &s
     let retry_failed = retry
         && mine
             .iter()
-            .any(|e| event(e, "failure.shape") && !not_a_failure(e) && ts(e) > ts(d));
+            .any(|e| event(e, "failure.shape") && !not_a_failure(e) && failed(e) > ts(d));
     let limit_reset = limit
         .as_ref()
         .and_then(|l| l.get("resetsAt").cloned())
@@ -257,6 +261,25 @@ mod tests {
             "S",
         );
         assert_eq!(v["outcome"], "not_recovered");
+        // One the Mod could not take to the engine before the recovery, posted after it, is
+        // not the retry's: it failed before the decision.
+        let mut early = shape(5, "S");
+        early["skipped"] = json!("link_off");
+        early["failedAt"] = json!(1);
+        let v = summarize(
+            &[shape(1, "S"), decision(2, "S", true, true, None), early],
+            &labels(),
+            "S",
+        );
+        assert_eq!(v["outcome"], "recovered");
+        // The limit named is the one that started the recovery, not the late report's.
+        let mut real = shape(10, "S");
+        real["rateLimits"] = json!([{"kind": "five_hour", "percentUsed": 100.0, "resetsAt": "2026-11-07T13:30:00Z"}]);
+        let mut late = shape(30, "S");
+        late["skipped"] = json!("retried_locally");
+        late["failedAt"] = json!(5);
+        let v = summarize(&[real, decision(20, "S", true, true, None), late], &labels(), "S");
+        assert_eq!(v["limit"]["window"], window_name("five_hour"), "{v}");
     }
 
     #[test]

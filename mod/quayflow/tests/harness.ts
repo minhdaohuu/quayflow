@@ -30,8 +30,8 @@ export type Answers = {
   startDelayMs?: number
   /** The whole JSON line `quayflow.exe start` prints, when more than `{"state":...}`. */
   startLine?: Record<string, unknown>
-  /** The session's five-hour reading, asked at each read (default 100: at the limit). */
-  usagePct?: () => number
+  /** The session's five-hour reading, asked at each read (default 100: at the limit; null: no percentage). */
+  usagePct?: () => number | null
   /** Answers for any other route, by path. Unlisted routes answer `{ ok: true }`. */
   routes?: Record<string, RouteAnswer>
   /** Extra environment variables of the Claude process. */
@@ -80,7 +80,7 @@ export function world(on: On, a: Answers = {}) {
   on('session.id', () => ({ value: sessionId }))
   on('session.version', () => ({ value: { version: '2.1.316', base: '2.1.316', builtAt: '' } as never }))
   on('session.usage', () => ({
-    value: { startedAt: 0, rateLimits: [{ kind: 'five_hour', percentUsed: a.usagePct?.() ?? 100, resetsAt: '2027-01-15T10:00:00Z' }] } as never,
+    value: { startedAt: 0, rateLimits: [{ kind: 'five_hour', percentUsed: a.usagePct ? a.usagePct() : 100, resetsAt: '2027-01-15T10:00:00Z' }] } as never,
   }))
   on('session.authorize', () => ({ value: { handle: 'opaque-handle', kind: 'bearer' } }))
   on('command.register', () => ({ value: { command: 'quay' } }))

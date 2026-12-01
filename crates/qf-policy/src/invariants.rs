@@ -36,7 +36,9 @@ struct World {
     obs: Vec<Observation>,
     tuning: Tuning,
     live: Option<AccountId>,
-    model: Option<&'static str>,
+    /// The running sessions' models, and whether one of them has not reported its model.
+    models: Vec<&'static str>,
+    unknown_model: bool,
     managed: ManagedLogin,
     last_proactive: Option<i64>,
     idle_ms: i64,
@@ -165,7 +167,16 @@ fn generate(seed: u64) -> World {
             ..Tuning::default()
         },
         live,
-        model: r.pick(&[None, Some("claude-opus-5-5"), Some("claude-sonnet-5-5")]),
+        // Unknown (no session has reported a model), one session's model, or two sessions on
+        // different models.
+        models: match r.below(4) {
+            0 => vec![],
+            1 => vec!["claude-opus-5-5"],
+            2 => vec!["claude-sonnet-5-5"],
+            _ => vec!["claude-opus-5-5", "claude-sonnet-5-5"],
+        },
+        // A known model next to a session that has not reported one.
+        unknown_model: r.chance(15),
         managed: ManagedLogin::default(),
         last_proactive: match r.below(3) {
             0 => Some(NOW - r.below(10) as i64 * MIN),
@@ -189,7 +200,12 @@ impl World {
             tuning: &self.tuning,
             pin: None,
             last_proactive_switch: self.last_proactive,
-            model: self.model,
+            models: Models::of(
+                self.models
+                    .iter()
+                    .map(|m| Some(*m))
+                    .chain(self.unknown_model.then_some(None)),
+            ),
             busy_transition: false,
             idle_ms: self.idle_ms,
         }
@@ -200,6 +216,17 @@ impl World {
 fn allowed(ctx: &Ctx, id: &AccountId) -> Result<(), String> {
     if ctx.live == Some(id) {
         return Err("chose the live account".into());
+    }
+    // The plan serves every running session's model (a switch moves all of them).
+    if let Some(a) = ctx.account(id) {
+        if let Some(m) = ctx
+            .models
+            .list()
+            .iter()
+            .find(|m| a.unavailable_models.iter().any(|u| u.eq_ignore_ascii_case(m)))
+        {
+            return Err(format!("its plan cannot serve {m}, which a running session uses"));
+        }
     }
     ctx.permitted(id)
         .map(|_| ())
@@ -218,13 +245,13 @@ fn fresh_room(ctx: &Ctx, id: &AccountId) -> Result<(), String> {
 /// How full an account is for switching ([`lead_level`]), from a fresh reading; else unknown.
 fn lead(ctx: &Ctx, id: &AccountId) -> Option<f64> {
     let (o, _) = ctx.fresh_binding(id).ok()?;
-    Some(lead_level(o, ctx.model, ctx.now, ctx.tuning.hard_limit_pct).0)
+    Some(lead_level(o, &ctx.models, ctx.now, ctx.tuning.hard_limit_pct).0)
 }
 
 /// Room for a switch under `max` in every window (a closing week may be fuller), from a fresh reading.
 fn has_headroom(ctx: &Ctx, id: &AccountId, max: f64) -> bool {
     ctx.fresh_binding(id).is_ok_and(|(o, w)| {
-        w.pct < ctx.tuning.hard_limit_pct && headroom(o, ctx.model, ctx.now, ctx.tuning.hard_limit_pct, max).is_ok()
+        w.pct < ctx.tuning.hard_limit_pct && headroom(o, &ctx.models, ctx.now, ctx.tuning.hard_limit_pct, max).is_ok()
     })
 }
 
@@ -304,7 +331,7 @@ fn check(seed: u64) -> Result<(), String> {
             // A live account in its closing week (below the hard limit) that stays is not taken home
             // before that week is used: its rest is lost at the reset, home is still there after it.
             if let Ok((o, _)) = ctx.fresh_binding(live) {
-                let closing = closing_week(o, ctx.model, ctx.now).is_some_and(|c| c.pct < ctx.tuning.hard_limit_pct);
+                let closing = closing_week(o, &ctx.models, ctx.now).is_some_and(|c| c.pct < ctx.tuning.hard_limit_pct);
                 if closing && lw < trigger {
                     if let Proactive::Switch {
                         reason,
@@ -363,7 +390,7 @@ fn check(seed: u64) -> Result<(), String> {
             let exhausted: Vec<&Window> = o
                 .windows
                 .iter()
-                .filter(|x| x.pct >= hard && window_applies(x, ctx.model))
+                .filter(|x| x.pct >= hard && ctx.models.applies(x))
                 .collect();
             if exhausted.is_empty() {
                 return Err("soonest: no exhausted window, so availability is unknown, not now".into());
@@ -456,7 +483,7 @@ fn balancing_broken(ctx: &Ctx) -> Option<String> {
     }
     let closing = ctx
         .observation(&to)
-        .and_then(|o| closing_week(o, ctx.model, ctx.now))
+        .and_then(|o| closing_week(o, &ctx.models, ctx.now))
         .is_some_and(|c| c.pct < ctx.tuning.hard_limit_pct);
     if effective_mode(&ctx.governing) == Mode::Automatic
         && ctx.idle_ms < ctx.tuning.balance_idle_s as i64 * 1000
@@ -511,7 +538,7 @@ fn threshold_pick_broken(ctx: &Ctx) -> Option<String> {
 fn decisions_keep_the_invariants_in_generated_situations() {
     let seeds: Vec<u64> = match std::env::var("QF_INVARIANT_SEED") {
         Ok(s) => vec![s.parse().expect("QF_INVARIANT_SEED is a number")],
-        Err(_) => (1..=20_000).collect(),
+        Err(_) => (1..=30_000).collect(),
     };
     for seed in seeds {
         if let Err(e) = check(seed) {
@@ -525,7 +552,7 @@ fn the_generator_reaches_every_decision() {
     // Guard against a generator that never produces the interesting cases.
     let (mut switch, mut capacity, mut soonest, mut polled, mut balance, mut waited) = (0, 0, 0, 0, 0, 0);
     let mut closing = 0;
-    for seed in 1..=20_000 {
+    for seed in 1..=30_000 {
         let w = generate(seed);
         let ctx = w.ctx();
         if !poll_before_recovery(&ctx).is_empty() {
@@ -536,7 +563,7 @@ fn the_generator_reaches_every_decision() {
             let hard = ctx.tuning.hard_limit_pct;
             if ctx
                 .observation(&to)
-                .and_then(|o| closing_week(o, ctx.model, ctx.now))
+                .and_then(|o| closing_week(o, &ctx.models, ctx.now))
                 .is_some_and(|c| {
                     c.pct > effective_threshold(&ctx.governing) - effective_margin(&ctx.governing) && c.pct < hard
                 })

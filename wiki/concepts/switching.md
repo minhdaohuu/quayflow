@@ -22,6 +22,7 @@ account from its next request, without a restart. The detail for users is in the
 - **Writing the login** happens under Claude's own locks, in Claude's order ([adapter](../components/adapter.md)). A crash mid-switch is resolved at the next start from the journal (`reconcile`).
 - **Adoption.** Each session's first request after the switch confirms it; a Claude version whose first real switch is not adopted loses in-place switching ([Claude Code facts](../facts/claude-code.md)).
 
+- **Models.** A per-model weekly window counts only for the models the decision is for: the running sessions' models (each thread's latest; a subagent's or teammate's for 30 minutes after its last request) for a proactive decision; the failed request's model and the known ones for a recovery's target; the failed request's alone for confirming a recovery's limit; all of them while a model is unknown ([decision 2026-12-01](../raw/decisions/2026-12-01-model-aware-decisions.md)).
 - **Closing week.** The fullest weekly window that applies to the model, when it resets within 24 h (a closing week), is used up: the live account is measured by its lead level (`lead_level`, leaving the closing week out until the hard limit), a target may have that week up to 97%, and return home waits for it while the live account stays for it (`closing_hold`; the explanation's home state `deferred_closing`) ([decision 2026-12-01](../raw/decisions/2026-12-01-closing-week-and-post-switch-retry.md)).
 
 ## See also

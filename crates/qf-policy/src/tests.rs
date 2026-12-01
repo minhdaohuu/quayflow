@@ -89,7 +89,7 @@ impl World {
             tuning: &self.tuning,
             pin: self.pin.as_ref(),
             last_proactive_switch: self.last,
-            model: None,
+            models: Models::any(),
             busy_transition: false,
             idle_ms: self.idle_ms,
         }
@@ -241,9 +241,9 @@ fn plan_incompatibility_excludes() {
     w.obs = vec![obs("a", 0, &[("5h", 90.0, None)]), obs("b", 1, &[("5h", 0.0, None)])];
     w.accounts[1].unavailable_models = vec!["claude-opus-5-5".into()];
     let mut ctx = w.ctx();
-    ctx.model = Some("claude-opus-5-5");
+    ctx.models = Models::one(Some("claude-opus-5-5"));
     assert_eq!(switch_to(&proactive(&ctx)), None);
-    ctx.model = Some("claude-sonnet-5-5");
+    ctx.models = Models::one(Some("claude-sonnet-5-5"));
     assert_eq!(switch_to(&proactive(&ctx)), Some("b"));
 }
 
@@ -354,9 +354,9 @@ fn per_model_window_counts_for_that_model_only() {
         obs("b", 1, &[("5h", 10.0, None), ("7d:Opus", 99.0, None)]),
     ];
     let mut ctx = w.ctx();
-    ctx.model = Some("claude-opus-5-5");
+    ctx.models = Models::one(Some("claude-opus-5-5"));
     assert_eq!(switch_to(&proactive(&ctx)), None);
-    ctx.model = Some("claude-sonnet-5-5");
+    ctx.models = Models::one(Some("claude-sonnet-5-5"));
     assert_eq!(switch_to(&proactive(&ctx)), Some("b"));
 }
 
@@ -404,12 +404,12 @@ fn recovery_soonest_ignores_other_models_windows() {
         r => panic!("{r:?}"),
     };
     let mut ctx = w.ctx();
-    ctx.model = Some("claude-sonnet-5-5");
+    ctx.models = Models::one(Some("claude-sonnet-5-5"));
     assert_eq!(soonest(&ctx), ("b".into(), NOW + 60 * MIN));
-    ctx.model = Some("claude-opus-5-5");
+    ctx.models = Models::one(Some("claude-opus-5-5"));
     assert_eq!(soonest(&ctx), ("c".into(), NOW + 90 * MIN));
     // Model unknown: every window counts.
-    ctx.model = None;
+    ctx.models = Models::any();
     assert_eq!(soonest(&ctx), ("c".into(), NOW + 90 * MIN));
 }
 
@@ -1032,4 +1032,55 @@ fn a_live_week_held_for_its_rest_is_the_closing_hold() {
     // At the trigger by its five hours it is left anyway: no hold.
     w.obs[0] = obs("a", 0, &[("5h", 90.0, Some(NOW + H)), ("7d", 90.0, Some(NOW + 6 * H))]);
     assert!(closing_hold(&w.ctx()).is_none());
+}
+
+#[test]
+fn another_models_weekly_window_does_not_move_the_running_sessions() {
+    // Live `a`: Sonnet's own week at 95%, everything else low. The sessions run Opus.
+    let mut w = World::new();
+    w.groups[0].mode = Mode::Automatic;
+    w.obs = vec![
+        obs(
+            "a",
+            0,
+            &[
+                ("5h", 30.0, None),
+                ("7d", 40.0, Some(NOW + 100 * H)),
+                ("7d:Sonnet", 95.0, Some(NOW + 100 * H)),
+            ],
+        ),
+        // Its week is not clearly ahead (no weekly balance): only the threshold can move.
+        obs("b", 2, &[("5h", 5.0, None), ("7d", 10.0, Some(NOW + 200 * H))]),
+    ];
+    let mut ctx = w.ctx();
+    ctx.models = Models::of([Some("claude-opus-5-5")]);
+    assert_eq!(
+        switch_to(&proactive(&ctx)),
+        None,
+        "Sonnet's week does not limit Opus sessions"
+    );
+    // A Sonnet session in the same environment: its week counts, and the environment moves.
+    ctx.models = Models::of([Some("claude-opus-5-5"), Some("claude-sonnet-5-5")]);
+    assert_eq!(switch_to(&proactive(&ctx)), Some("b"));
+    // Unknown models: every per-model window counts, as before.
+    ctx.models = Models::any();
+    assert_eq!(switch_to(&proactive(&ctx)), Some("b"));
+}
+
+#[test]
+fn a_target_must_serve_every_running_model() {
+    let mut w = World::new();
+    w.groups[0].mode = Mode::Automatic;
+    w.accounts[1].unavailable_models = vec!["claude-opus-5-5".into()];
+    w.obs = vec![
+        obs("a", 0, &[("5h", 90.0, None)]),
+        obs("b", 2, &[("5h", 5.0, None)]),
+        obs("c", 2, &[("5h", 40.0, None)]),
+    ];
+    let mut ctx = w.ctx();
+    ctx.models = Models::of([Some("claude-sonnet-5-5")]);
+    assert_eq!(switch_to(&proactive(&ctx)), Some("b"));
+    // One session runs Opus, which `b`'s plan cannot serve: the switch goes to `c`.
+    ctx.models = Models::of([Some("claude-sonnet-5-5"), Some("claude-opus-5-5")]);
+    assert_eq!(switch_to(&proactive(&ctx)), Some("c"));
 }
