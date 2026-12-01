@@ -1,7 +1,7 @@
 ---
 summary: What a switch is - environments and lanes, the transition steps, cooldown, pin, threshold and margin
 sources: [crates/qf-engine/src/transition.rs, crates/qf-engine/src/reconcile.rs, crates/qf-policy/src/lib.rs, crates/qf-adapter/src/login.rs, docs/user-guide.md]
-updated: 2026-11-28
+updated: 2026-12-01
 ---
 
 # Switching
@@ -21,6 +21,8 @@ account from its next request, without a restart. The detail for users is in the
 - **One account, one environment.** `start_switch` refuses a destination that another environment holds. Policy does not check this before choosing ([held item](../raw/reviews/2026-11-28-pre-0.5.0.md#held-for-a-decision)).
 - **Writing the login** happens under Claude's own locks, in Claude's order ([adapter](../components/adapter.md)). A crash mid-switch is resolved at the next start from the journal (`reconcile`).
 - **Adoption.** Each session's first request after the switch confirms it; a Claude version whose first real switch is not adopted loses in-place switching ([Claude Code facts](../facts/claude-code.md)).
+
+- **Closing week.** A weekly window that resets within 24 h is used up: the live account is measured by its lead level (`lead_level`, leaving the closing week out until the hard limit), a target may have that week up to 97%, and return home waits for it ([decision 2026-12-01](../raw/decisions/2026-12-01-closing-week-and-post-switch-retry.md)).
 
 ## See also
 

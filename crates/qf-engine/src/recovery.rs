@@ -28,22 +28,33 @@ fn no(why: impl Into<String>) -> RecoverResponse {
         why: why.into(),
         transition: None,
         available_at: None,
+        share_window_s: None,
     }
 }
 
 impl Engine {
     pub fn record_failure(&self, f: &FailureShape) {
         let inner = self.lock();
-        self.record(
-            &inner,
-            "failure.shape",
-            json!({
-                "session": f.session_id, "model": f.model, "stopReason": f.stop_reason, "answerEmpty": f.answer_empty,
-                "toolUses": f.tool_uses, "hasUsage": f.has_usage, "errorKind": f.error_kind, "fields": f.fields,
-                "rateLimits": f.rate_limits, "simulated": f.simulated
-            }),
-            true,
-        );
+        let mut data = json!({
+            "session": f.session_id, "model": f.model, "stopReason": f.stop_reason, "answerEmpty": f.answer_empty,
+            "toolUses": f.tool_uses, "hasUsage": f.has_usage, "errorKind": f.error_kind, "fields": f.fields,
+            "rateLimits": f.rate_limits, "simulated": f.simulated
+        });
+        if let Some(agent) = &f.agent_id {
+            data["agent"] = json!(qf_model::api::log_tag(agent));
+        }
+        // A failure the Mod could not bring here when it happened (the link was down, the
+        // request was cancelled meanwhile...): a fixed vocabulary, so nothing else reaches the log.
+        if let Some(why) = &f.skipped {
+            let why = qf_model::api::SKIPPED_REASONS
+                .iter()
+                .find(|r| **r == why.as_str())
+                .copied()
+                .unwrap_or("other");
+            data["skipped"] = json!(why);
+            data["failedAt"] = json!(f.failed_at);
+        }
+        self.record(&inner, "failure.shape", data, true);
     }
 
     pub fn recover(self: &Arc<Self>, r: &RecoverRequest) -> RecoverResponse {
@@ -77,8 +88,11 @@ impl Engine {
             let env = self.env_of_session(&inner, &r.session_id);
             inner.envs.get(&env).and_then(|s| s.live.clone())
         };
-        let resp = self.recover_inner(r, &key);
+        let mut resp = self.recover_inner(r, &key);
         let inner = self.lock();
+        if resp.switched {
+            resp.share_window_s = Some(inner.config.tuning.concurrent_window_s);
+        }
         self.record(
             &inner,
             "recovery.decision",
@@ -259,6 +273,7 @@ impl Engine {
                         why: reason,
                         transition: Some(t.id),
                         available_at: None,
+                        share_window_s: None,
                     },
                     Ok(t) => no(format!("switch back not made: {}", t.detail.unwrap_or_default())),
                     Err(e) => no(format!("switch back not made: {}", e.message)),
@@ -339,12 +354,13 @@ impl Engine {
             RecoveryTarget::None(why) => return no(format!("usage limit confirmed ({}), but {why}", evidence.detail)),
             RecoveryTarget::Capacity(c) => {
                 let reason = format!(
-                    "{live_label} hit a usage limit ({}); {} at {:.0}% {} ({} old)",
+                    "{live_label} hit a usage limit ({}); {} at {:.0}% {} ({} old){}",
                     evidence.detail,
                     inner.config.label(&c.id),
-                    c.pct,
-                    qf_model::window_name(&c.window),
-                    qf_policy::fmt_age(c.age_s)
+                    c.shown().0,
+                    qf_model::window_name(c.shown().1),
+                    qf_policy::fmt_age(c.age_s),
+                    qf_policy::closing_note(&c, now_ms())
                 );
                 (c.id, true, reason)
             }
@@ -407,6 +423,7 @@ impl Engine {
                     why: reason,
                     transition: Some(t.id),
                     available_at: soonest_at,
+                    share_window_s: None,
                 }
             }
             Ok(t) => no(format!("switch not made: {}", t.detail.unwrap_or_default())),
@@ -495,6 +512,7 @@ impl Engine {
             ),
             transition: Some(t.id.clone()),
             available_at: None,
+            share_window_s: None,
         }
     }
 

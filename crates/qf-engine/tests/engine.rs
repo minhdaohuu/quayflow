@@ -113,6 +113,29 @@ fn set_obs(e: &Shared, uuid: &str, pct: f64, resets_in_ms: Option<i64>) {
     );
 }
 
+fn set_windows(e: &Shared, uuid: &str, windows: &[(&str, f64, Option<i64>)]) {
+    let mut inner = e.lock();
+    let now = time::now_ms();
+    qf_engine::core::merge_observation(
+        &mut inner.observations,
+        Observation {
+            account: id(uuid),
+            ts: now,
+            windows: windows
+                .iter()
+                .map(|(key, pct, reset)| Window {
+                    key: (*key).into(),
+                    pct: *pct,
+                    resets_at: reset.map(|d| now + d),
+                })
+                .collect(),
+            source: "engine".into(),
+            carried_since: None,
+        },
+        false,
+    );
+}
+
 fn set_mode(e: &Shared, mode: &str) {
     e.group_op(
         "mode",
@@ -1511,6 +1534,20 @@ fn explain_names_candidates_threshold_and_home_state() {
     let v = api(&e, "GET", "/v1/explain", "", json!({}));
     assert_eq!(v["homeState"], "ready");
     assert_eq!(v["cooldownS"], 0);
+    // Home judged window by window: a closing week at 90% with five-hour room is room.
+    set_windows(&e, "uuid-org", &[("5h", 10.0, None), ("7d", 90.0, Some(6 * 3_600_000))]);
+    assert_eq!(api(&e, "GET", "/v1/explain", "", json!({}))["homeState"], "ready");
+    // The live account stays for its own closing week: the return waits, as the policy does.
+    set_windows(
+        &e,
+        "uuid-personal",
+        &[("5h", 30.0, None), ("7d", 80.0, Some(6 * 3_600_000))],
+    );
+    let v = api(&e, "GET", "/v1/explain", "", json!({}));
+    assert_eq!(v["homeState"], "deferred_closing", "{v}");
+    assert!(v["homeDetail"].as_str().unwrap().contains("week (80%)"), "{v}");
+    set_obs(&e, "uuid-org", 10.0, None);
+    set_obs(&e, "uuid-personal", 30.0, None);
     // The explanation changes nothing.
     assert_eq!(live(&w.env).as_deref(), Some("uuid-personal"));
 }
@@ -2520,4 +2557,59 @@ fn claude_renewing_the_live_login_is_recorded_and_kept_but_never_lifts_a_set_asi
     let e = restart(&w, e);
     assert_eq!(view(&e, "uuid-org").renewed_at, first);
     assert_eq!(view(&e, "uuid-org").health, Health::RefreshRejected);
+}
+
+/// Every failed request is in the log, and a failure the Mod posts late says why, in a fixed
+/// vocabulary: the trace that was missing when a main-thread failure went unrecovered.
+#[test]
+fn failed_steps_and_skipped_failures_are_logged() {
+    let w = world();
+    let e = engine_with_accounts(&w);
+    e.step(&StepReport {
+        session_id: "S1".into(),
+        turn_id: Some("turn-1".into()),
+        index: Some(3),
+        agent_id: None,
+        ok: false,
+        stop_reason: None,
+        model: Some("claude-opus-5-5".into()),
+        rate_limits: vec![],
+        started_at: Some(1),
+    });
+    let late = |skipped: &str| FailureShape {
+        session_id: "S1".into(),
+        answer_empty: true,
+        agent_id: Some("adirector-1".into()),
+        skipped: Some(skipped.into()),
+        failed_at: Some(42),
+        ..Default::default()
+    };
+    e.record_failure(&late("retried_locally"));
+    // Anything outside the vocabulary is logged as `other`, never as sent.
+    e.record_failure(&FailureShape {
+        agent_id: Some("a teammate <work@example.test>".into()),
+        ..late("work@example.test")
+    });
+    let logs: Vec<serde_json::Value> = std::fs::read_dir(w.dd.logs())
+        .unwrap()
+        .flatten()
+        .flat_map(|f| {
+            std::fs::read_to_string(f.path())
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| serde_json::from_str(l).ok())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let failed: Vec<_> = logs.iter().filter(|l| l["event"] == "step.failed").collect();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0]["data"]["session"], "S1");
+    assert_eq!(failed[0]["data"]["index"], 3);
+    let shapes: Vec<_> = logs.iter().filter(|l| l["event"] == "failure.shape").collect();
+    let why: Vec<_> = shapes.iter().map(|l| l["data"]["skipped"].clone()).collect();
+    assert_eq!(why, vec![json!("retried_locally"), json!("other")]);
+    assert_eq!(shapes[0]["data"]["agent"], "adirector-1");
+    assert_eq!(shapes[1]["data"]["agent"], "other");
+    assert_eq!(shapes[0]["data"]["failedAt"], 42);
+    assert!(!logs.iter().any(|l| l.to_string().contains("example.test")));
 }

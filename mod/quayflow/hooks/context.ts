@@ -4,7 +4,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
-import type { QuayCacheEntry, QuayDisclosure, QuayFlash, QuayForm, QuayLink, QuayReport, QuaySignin, QuayView, SigninStatus, StateView } from '../types'
+import type { QuayCacheEntry, QuayDisclosure, QuayFlash, QuayForm, QuayLink, QuayRecovery, QuayReport, QuaySignin, QuaySkipped, QuayView, SigninStatus, StateView } from '../types'
 
 export const MOD_VERSION = '0.5.1'
 export const PROTOCOL = 1
@@ -60,6 +60,11 @@ export const Q = {
   usageDisplay: 'auto' as UsageDisplay,
   /** The model of this session's last main-thread request, for the per-model weekly window. */
   model: undefined as string | undefined,
+  /** Copies of the `recovery` and `skipped` atoms, for a host where session state is not available. */
+  recovery: null as QuayRecovery | null,
+  skipped: [] as QuaySkipped[],
+  /** The session whose skipped failures (an earlier module instance's too) were looked for once the link was on. */
+  skippedChecked: '',
 }
 
 /** `auto`: hide the usage % when Claude Code's own status line already shows the limits. */
@@ -78,6 +83,53 @@ const cacheAtom = atom({ plugin: 'quayflow', key: 'cache' } as const, {})
 /** The everyday status line drawn after the prompt hint. Only the PromptHint hook reads it, so
  * a write redraws the hint line alone (never the pane, whose pending reads it would cancel). */
 const hintAtom = atom({ plugin: 'quayflow', key: 'hint' } as const, null)
+/** The newest recovery answered for this session; in session state, so it outlives a reload of this module. */
+const recoveryAtom = atom({ plugin: 'quayflow', key: 'recovery' } as const, null)
+const skippedAtom = atom({ plugin: 'quayflow', key: 'skipped' } as const, [])
+
+/** At most this many skipped failures wait for the link (the oldest are dropped). */
+const MAX_SKIPPED = 10
+
+export async function rememberRecovery($: EngineInterface, r: QuayRecovery): Promise<void> {
+  Q.recovery = r
+  await update($, recoveryAtom, () => r).catch(() => {})
+}
+
+/** The newest recovery answered for this session, by this module instance or an earlier one. */
+export async function lastRecovery($: EngineInterface): Promise<QuayRecovery | null> {
+  const saved = await read($, recoveryAtom).catch(() => null)
+  // The module's copy (shared by every session it serves) counts only for the session it was for.
+  const mine = Q.recovery?.sessionId === Q.sessionId ? Q.recovery : null
+  if (!saved) return mine
+  if (!mine) return saved
+  return mine.at >= saved.at ? mine : saved
+}
+
+export async function queueSkipped($: EngineInterface, s: QuaySkipped): Promise<void> {
+  Q.skipped = [...Q.skipped, s].slice(-MAX_SKIPPED)
+  await update($, skippedAtom, list => [...list, s].slice(-MAX_SKIPPED)).catch(() => {})
+}
+
+/** Takes the skipped failures waiting for the link (each is handed out once). */
+export async function takeSkipped($: EngineInterface): Promise<QuaySkipped[]> {
+  // Read and cleared in one update: a failure queued meanwhile is in the list taken or stays.
+  let saved: QuaySkipped[] = []
+  await update($, skippedAtom, list => {
+    saved = list
+    return []
+  }).catch(() => {})
+  const mine = Q.skipped
+  Q.skipped = []
+  // Session state holds an earlier module instance's failures; this module's own list holds
+  // those queued under an earlier session id (before a /clear or a resume) or when session
+  // state failed. Both, each failure once.
+  const seen = new Set(saved.map(skippedKey))
+  return [...saved, ...mine.filter(s => !seen.has(skippedKey(s)))]
+}
+
+function skippedKey(s: QuaySkipped): string {
+  return `${s.sessionId}:${s.failedAt}:${s.agentId ?? ''}:${s.reason}`
+}
 
 /** A request id for a mutating call: a repeat returns the first response (tech-spec §6). */
 export function requestId(): string {

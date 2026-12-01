@@ -332,6 +332,8 @@ export type RecoverResponse = {
   toLabel?: string | null
   why: string
   transition?: string | null
+  /** With a switch: how long after it (s) the engine retries a concurrent failure on it. */
+  shareWindowS?: number
 }
 
 export type FailureShape = {
@@ -345,7 +347,22 @@ export type FailureShape = {
   fields: string[]
   rateLimits: SessionRateLimitWire[]
   simulated: boolean
+  /** The subagent or teammate whose request failed (none: the main thread). */
+  agentId?: string | null
+  /** Why this failure did not reach the engine when it happened (posted once the link is back). */
+  skipped?: QuaySkipReason
+  /** When the request failed (ms), for a failure posted later. */
+  failedAt?: number
 }
+
+/** Why the request hook could not take a failure to the engine as it happened. */
+export type QuaySkipReason = 'link_off' | 'aborted' | 'retried_locally'
+
+/** A recovery the engine answered for this session (`sentAt`: when it was asked, before the switch was written). */
+export type QuayRecovery = { sessionId: string; sentAt: number; at: number; to: AccountId; toLabel: string | null; transition: string | null; windowMs: number }
+
+/** A failed request the hook could not take to the engine; posted once the link is back. */
+export type QuaySkipped = { sessionId: string; failedAt: number; reason: QuaySkipReason; model?: string; agentId: string | null; rateLimits: SessionRateLimitWire[] }
 
 export type OkResponse = { ok: boolean; message?: string | null }
 /** POST /v1/transition/cancel: `started` when the write had already begun. */
@@ -403,7 +420,7 @@ export type ExplainView = {
   hardLimitPct: number
   live?: AccountId | null
   home?: AccountId | null
-  homeState: 'none' | 'home' | 'ready' | 'deferred_pin' | 'deferred_cooldown' | 'away' | string
+  homeState: 'none' | 'home' | 'ready' | 'deferred_pin' | 'deferred_closing' | 'deferred_cooldown' | 'away' | string
   homeDetail: string
   pinned: boolean
   allExhausted: boolean
@@ -519,6 +536,10 @@ declare module 'claude-code' {
       announced: string[]
       /** The everyday status line drawn after the prompt hint (null: none). */
       hint: string | null
+      /** The newest recovery the engine answered for this session (a concurrent failure may share it). */
+      recovery: QuayRecovery | null
+      /** Failed requests the request hook could not take to the engine, oldest first. */
+      skipped: QuaySkipped[]
     }
   }
 }

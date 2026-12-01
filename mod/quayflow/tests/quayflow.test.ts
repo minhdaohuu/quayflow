@@ -714,3 +714,250 @@ describe('the first request of a session waits for an engine that is starting', 
     expect(w.routes().filter(x => x === '/v1/ready')).toHaveLength(1)
   })
 })
+
+describe('a failure while the engine is out of reach right after a switch', () => {
+  // Claude Code re-initializes for the new account after a switch; for a while the Mod cannot
+  // reach the engine. A main-thread request that was in flight when a teammate's failure was
+  // recovered fails at the same usage limit inside that window.
+  const AGENT = { ...STEP, turnId: 'turn-a', agentId: 'adirector-1' }
+  const MAIN = { ...STEP, turnId: 'turn-m', index: 35 }
+  /** Waits for the next millisecond, so two moments a test orders are never equal. */
+  const tick = () => {
+    const t = Date.now()
+    while (Date.now() <= t) {}
+  }
+
+  test('a request that started before the recovery shares it: one retry on the new account, then the engine hears of it', async ($, on) => {
+    const w = world(on, { start: 'failed' })
+    let release: () => void = () => {}
+    const gate = new Promise<void>(resolve => (release = resolve))
+    const calls: string[] = []
+    on('turn.step', async function* (_$, e) {
+      const who = e.agentId ? 'agent' : 'main'
+      calls.push(who)
+      const first = calls.filter(c => c === who).length === 1
+      if (who === 'main' && first) await gate
+      return first ? failed(e) : ok(e)
+    })
+    await start($, w, false)
+    // The main request goes out first and is still waiting for its answer.
+    const main = step($, MAIN)
+    await w.clock.settle()
+    tick()
+    // The teammate's request fails and is recovered: one switch, one retry.
+    expect((await step($, AGENT)).answer).toBe('done')
+    expect(w.bodies('/v1/recover')).toHaveLength(1)
+    // Now the engine cannot be reached, and the main request fails at the same limit.
+    w.down()
+    release()
+    // It stops trying 25 s after the recovery, while the engine would still share it (30 s).
+    await w.clock.advance(26_000)
+    const r = await main
+    expect(r.answer).toBe('done')
+    expect(calls).toEqual(['main', 'agent', 'agent', 'main'])
+    // No second recovery was asked for: the engine was out of reach.
+    expect(w.bodies('/v1/recover')).toHaveLength(1)
+    // The engine is back: the next request reports, and the skipped failure is posted once.
+    w.up()
+    await w.clock.advance(61_000)
+    await step($, { ...STEP, turnId: 'turn-n' })
+    await w.clock.settle()
+    await step($, { ...STEP, turnId: 'turn-o' })
+    await w.clock.settle()
+    const late = w.bodies('/v1/failure').filter(b => b.skipped)
+    expect(late).toHaveLength(1)
+    expect(late[0]).toMatchObject({ sessionId: 'S1', skipped: 'retried_locally', agentId: null, model: 'claude-opus-5-5' })
+    expect(typeof late[0]?.failedAt).toBe('number')
+  })
+
+  test('a request that started after the recovery is not retried; the engine hears of it later', async ($, on) => {
+    const w = world(on, { start: 'failed' })
+    const calls: string[] = []
+    on('turn.step', async function* (_$, e) {
+      calls.push(e.agentId ? 'agent' : 'main')
+      return e.agentId && calls.length === 1 ? failed(e) : e.agentId ? ok(e) : failed(e)
+    })
+    await start($, w, false)
+    expect((await step($, AGENT)).answer).toBe('done')
+    w.down()
+    tick()
+    const pending = step($, MAIN)
+    await w.clock.advance(40_000)
+    const r = await pending
+    expect(r.stopReason).toBeNull()
+    // It ran on the new account: the recovery does not cover it, and nothing is retried.
+    expect(calls).toEqual(['agent', 'agent', 'main'])
+    w.up()
+    await w.clock.advance(61_000)
+    await step($, { ...STEP, turnId: 'turn-n' })
+    await w.clock.settle()
+    await step($, { ...STEP, turnId: 'turn-o' })
+    await w.clock.settle()
+    expect(w.bodies('/v1/failure').filter(b => b.skipped).map(b => b.skipped)).toEqual(['link_off'])
+  })
+
+  for (const lost of ['/v1/step', '/v1/failure'] as const) {
+    const heard = lost === '/v1/failure'
+    test(`the engine lost after ${lost}: ${heard ? 'it heard of the failure and may have decided; no retry here' : 'it heard of nothing; the switch made is shared'}`, async ($, on) => {
+      let armed = false
+      let w: ReturnType<typeof world> | undefined
+      const dropAfter = (answer: unknown) => () => {
+        if (armed) w?.down()
+        return answer
+      }
+      w = world(on, { start: 'failed', routes: { [lost]: dropAfter(lost === '/v1/step' ? { verify: false } : { ok: true }) } })
+      let release: () => void = () => {}
+      const gate = new Promise<void>(resolve => (release = resolve))
+      const calls: string[] = []
+      on('turn.step', async function* (_$, e) {
+        const who = e.agentId ? 'agent' : 'main'
+        calls.push(who)
+        const first = calls.filter(c => c === who).length === 1
+        if (who === 'main' && first) await gate
+        return first ? failed(e) : ok(e)
+      })
+      await start($, w, false)
+      const main = step($, MAIN)
+      await w.clock.settle()
+      tick()
+      expect((await step($, AGENT)).answer).toBe('done')
+      armed = true
+      release()
+      await w.clock.advance(40_000)
+      await main
+      expect(calls).toEqual(heard ? ['main', 'agent', 'agent'] : ['main', 'agent', 'agent', 'main'])
+      expect(w.bodies('/v1/recover')).toHaveLength(1)
+      armed = false
+      w.up()
+      await w.clock.advance(61_000)
+      for (const t of ['turn-n', 'turn-o']) {
+        await step($, { ...STEP, turnId: t })
+        await w.clock.settle()
+      }
+      expect(w.bodies('/v1/failure').filter(b => b.skipped).map(b => b.skipped)).toEqual(heard ? [] : ['retried_locally'])
+    })
+  }
+
+  test('a failure the session does not read at its limit is not shared (an overloaded API, a network error)', async ($, on) => {
+    let percent = 100
+    const w = world(on, { start: 'failed', usagePct: () => percent })
+    let release: () => void = () => {}
+    const gate = new Promise<void>(resolve => (release = resolve))
+    const calls: string[] = []
+    on('turn.step', async function* (_$, e) {
+      const who = e.agentId ? 'agent' : 'main'
+      calls.push(who)
+      const first = calls.filter(c => c === who).length === 1
+      if (who === 'main' && first) await gate
+      return first ? failed(e) : ok(e)
+    })
+    await start($, w, false)
+    const main = step($, MAIN)
+    await w.clock.settle()
+    tick()
+    expect((await step($, AGENT)).answer).toBe('done')
+    w.down()
+    percent = 40
+    release()
+    await w.clock.advance(40_000)
+    const r = await main
+    expect(r.stopReason).toBeNull()
+    expect(calls).toEqual(['main', 'agent', 'agent'])
+  })
+
+  test('a skipped failure the engine did not take is posted the next time', async ($, on) => {
+    let refuse = true
+    const w = world(on, {
+      start: 'failed',
+      routes: {
+        '/v1/failure': (b: Record<string, unknown>) => {
+          if (b.skipped && refuse) {
+            refuse = false
+            return { status: 503, body: { error: 'busy', code: 'internal' } }
+          }
+          return { ok: true }
+        },
+      },
+    })
+    const calls: string[] = []
+    on('turn.step', async function* (_$, e) {
+      calls.push(e.agentId ? 'agent' : 'main')
+      return e.agentId && calls.length === 1 ? failed(e) : e.agentId ? ok(e) : calls.length === 3 ? failed(e) : ok(e)
+    })
+    await start($, w, false)
+    expect((await step($, AGENT)).answer).toBe('done')
+    w.down()
+    tick()
+    const pending = step($, MAIN)
+    await w.clock.advance(40_000)
+    await pending
+    w.up()
+    await w.clock.advance(61_000)
+    for (const t of ['turn-n', 'turn-o', 'turn-p']) {
+      await step($, { ...STEP, turnId: t })
+      await w.clock.settle()
+    }
+    const late = w.bodies('/v1/failure').filter(b => b.skipped)
+    // Refused once, kept, and posted again: the same failure twice in what was sent.
+    expect(late.map(b => b.skipped)).toEqual(['link_off', 'link_off'])
+    expect(late[0]?.failedAt).toBe(late[1]?.failedAt)
+  })
+
+  test('a failure the engine received before its recovery call failed is not posted again', async ($, on) => {
+    const w = world(on, { start: 'failed', routes: { '/v1/recover': { status: 500, body: { error: 'down', code: 'internal' } } } })
+    let requests = 0
+    on('turn.step', async function* (_$, e) {
+      requests += 1
+      return requests === 1 ? failed(e) : ok(e)
+    })
+    await start($, w, false)
+    const r = await step($, MAIN)
+    expect(r.stopReason).toBeNull()
+    expect(requests).toBe(1)
+    await w.clock.advance(61_000)
+    await step($, { ...STEP, turnId: 'turn-n' })
+    await w.clock.settle()
+    await step($, { ...STEP, turnId: 'turn-o' })
+    await w.clock.settle()
+    // One failure shape, posted as it happened; nothing queued for later.
+    expect(w.bodies('/v1/failure')).toHaveLength(1)
+    expect(w.bodies('/v1/failure')[0]?.skipped).toBeUndefined()
+  })
+
+  test('without a recent recovery, a failed request with the engine away waits as before and is not retried', async ($, on) => {
+    const w = world(on, { start: 'failed' })
+    let requests = 0
+    on('turn.step', async function* (_$, e) {
+      requests += 1
+      return failed(e)
+    })
+    await start($, w, false)
+    w.down()
+    const pending = step($, MAIN)
+    await w.clock.advance(40_000)
+    const r = await pending
+    expect(r.stopReason).toBeNull()
+    expect(requests).toBe(1)
+    expect(w.bodies('/v1/recover')).toHaveLength(0)
+  })
+
+  test('a cancellation in that window is never retried', async ($, on) => {
+    const w = world(on, { start: 'failed' })
+    let main = 0
+    on('turn.step', async function* (_$, e) {
+      if (!e.agentId) {
+        main += 1
+        yield { kind: 'text', index: 0, text: 'partial', ref: 1 } as never
+      }
+      return failed(e)
+    })
+    await start($, w, false)
+    await step($, AGENT)
+    w.down()
+    const stream = $.turn.step(MAIN)
+    await stream.next()
+    await stream.return(undefined as never).catch(() => undefined)
+    await w.clock.advance(40_000)
+    expect(main).toBe(1)
+  })
+})

@@ -141,9 +141,11 @@ fn generate(seed: u64) -> World {
             }
             o.windows.push(Window {
                 key: "7d".into(),
-                pct: r.pick(&[0.0, 10.0, 30.0, 50.0, 70.0, 84.0, 90.0]),
+                pct: r.pick(&[0.0, 10.0, 30.0, 50.0, 70.0, 84.0, 90.0, 97.0]),
                 resets_at: match r.below(10) {
                     0 => None,
+                    // A week about to close (within a day or two), so closing weeks are common.
+                    1 => Some(NOW + (1 + r.below(48 * 60)) as i64 * MIN),
                     _ => Some(NOW + (1 + r.below(7 * 24 * 60)) as i64 * MIN),
                 },
             });
@@ -213,6 +215,19 @@ fn fresh_room(ctx: &Ctx, id: &AccountId) -> Result<(), String> {
     }
 }
 
+/// How full an account is for switching ([`lead_level`]), from a fresh reading; else unknown.
+fn lead(ctx: &Ctx, id: &AccountId) -> Option<f64> {
+    let (o, _) = ctx.fresh_binding(id).ok()?;
+    Some(lead_level(o, ctx.model, ctx.now, ctx.tuning.hard_limit_pct).0)
+}
+
+/// Room for a switch under `max` in every window (a closing week may be fuller), from a fresh reading.
+fn has_headroom(ctx: &Ctx, id: &AccountId, max: f64) -> bool {
+    ctx.fresh_binding(id).is_ok_and(|(o, w)| {
+        w.pct < ctx.tuning.hard_limit_pct && headroom(o, ctx.model, ctx.now, ctx.tuning.hard_limit_pct, max).is_ok()
+    })
+}
+
 fn check(seed: u64) -> Result<(), String> {
     let w = generate(seed);
     let ctx = w.ctx();
@@ -257,36 +272,71 @@ fn check(seed: u64) -> Result<(), String> {
     }
     // The switch point is never above the hard limit, and a threshold switch never moves to an
     // account at the live account's own level (it would move back at the next cooldown).
+    // Levels are lead levels: a closing week counts only at the hard limit.
     if let Some(live) = ctx.live {
-        if let Ok((_, lw)) = ctx.fresh_binding(live) {
+        if let Some(lw) = lead(&ctx, live) {
             let trigger = effective_threshold(&ctx.governing).min(ctx.tuning.hard_limit_pct);
-            match proactive(&ctx) {
-                Proactive::None(why) if why.contains(", below ") && lw.pct >= trigger => {
-                    return Err(format!("live at {:.0}% >= {trigger:.0}% called below: {why}", lw.pct));
+            let decision = proactive(&ctx);
+            match &decision {
+                Proactive::None(why) if why.contains(", below ") && lw >= trigger => {
+                    return Err(format!("live at {lw:.0}% >= {trigger:.0}% called below: {why}"));
                 }
                 Proactive::Switch {
                     to, return_home: false, ..
-                } if lw.pct >= trigger => {
-                    let tw = ctx.fresh_binding(&to).map(|(_, w)| w.pct).unwrap_or(f64::INFINITY);
-                    if tw >= lw.pct {
-                        return Err(format!(
-                            "threshold switch to {tw:.0}%, not below the live {:.0}%",
-                            lw.pct
-                        ));
+                } if lw >= trigger => {
+                    let tw = lead(&ctx, to).unwrap_or(f64::INFINITY);
+                    if tw >= lw {
+                        return Err(format!("threshold switch to {tw:.0}%, not below the live {lw:.0}%"));
                     }
                 }
                 // A move from below the trigger (return home, weekly balance) lands below it
                 // too: a target at or above it is moved away at the next cooldown, then back.
-                Proactive::Switch { to, .. } if lw.pct < trigger => {
-                    let tw = ctx.fresh_binding(&to).map(|(_, w)| w.pct).unwrap_or(f64::INFINITY);
+                Proactive::Switch { to, .. } if lw < trigger => {
+                    let tw = lead(&ctx, to).unwrap_or(f64::INFINITY);
                     if tw >= trigger {
                         return Err(format!(
-                            "switch from {:.0}% below the trigger to {tw:.0}%, at or above {trigger:.0}%",
-                            lw.pct
+                            "switch from {lw:.0}% below the trigger to {tw:.0}%, at or above {trigger:.0}%"
                         ));
                     }
                 }
                 _ => {}
+            }
+            // A live account in its closing week (below the hard limit) that stays is not taken home
+            // before that week is used: its rest is lost at the reset, home is still there after it.
+            if let Ok((o, _)) = ctx.fresh_binding(live) {
+                let closing = closing_week(o, ctx.model, ctx.now).is_some_and(|c| c.pct < ctx.tuning.hard_limit_pct);
+                if closing && lw < trigger {
+                    if let Proactive::Switch {
+                        reason,
+                        return_home: true,
+                        ..
+                    } = &decision
+                    {
+                        return Err(format!("returned home from a closing week: {reason}"));
+                    }
+                }
+            }
+            // No ping-pong: from the account switched to, with the same readings and the cooldown
+            // over, the next decision never moves straight back (a return home aside).
+            if let Proactive::Switch {
+                to, return_home: false, ..
+            } = &decision
+            {
+                let after = Ctx {
+                    live: Some(to),
+                    last_proactive_switch: None,
+                    ..ctx.clone()
+                };
+                if let Proactive::Switch {
+                    to: back,
+                    return_home: false,
+                    reason,
+                } = proactive(&after)
+                {
+                    if &back == live {
+                        return Err(format!("switched to {to:?} and straight back: {reason}"));
+                    }
+                }
             }
         }
     }
@@ -297,7 +347,7 @@ fn check(seed: u64) -> Result<(), String> {
             fresh_room(&ctx, &c.id).map_err(|e| format!("recovery: {e}"))?;
             // An account with room to gain, when one exists, as a proactive switch would pick.
             let max = effective_threshold(&ctx.governing) - effective_margin(&ctx.governing);
-            let gain = |id: &AccountId| ctx.fresh_binding(id).is_ok_and(|(_, w)| w.pct <= max);
+            let gain = |id: &AccountId| has_headroom(&ctx, id, max);
             let any_gain = ctx.governing[0]
                 .accounts
                 .iter()
@@ -392,8 +442,8 @@ fn is_balancing(ctx: &Ctx) -> Option<AccountId> {
     else {
         return None;
     };
-    let (_, w) = ctx.fresh_binding(ctx.live?).ok()?;
-    (w.pct < effective_threshold(&ctx.governing).min(ctx.tuning.hard_limit_pct)).then_some(to)
+    let lw = lead(ctx, ctx.live?)?;
+    (lw < effective_threshold(&ctx.governing).min(ctx.tuning.hard_limit_pct)).then_some(to)
 }
 
 fn balancing_broken(ctx: &Ctx) -> Option<String> {
@@ -404,16 +454,23 @@ fn balancing_broken(ctx: &Ctx) -> Option<String> {
     if cooling {
         return Some("switched inside the cooldown".into());
     }
-    if effective_mode(&ctx.governing) == Mode::Automatic && ctx.idle_ms < ctx.tuning.balance_idle_s as i64 * 1000 {
-        return Some("switched automatically while the environment was in use".into());
+    let closing = ctx
+        .observation(&to)
+        .and_then(|o| closing_week(o, ctx.model, ctx.now))
+        .is_some_and(|c| c.pct < ctx.tuning.hard_limit_pct);
+    if effective_mode(&ctx.governing) == Mode::Automatic
+        && ctx.idle_ms < ctx.tuning.balance_idle_s as i64 * 1000
+        && !closing
+    {
+        return Some("switched automatically while the environment was in use (target's week not closing)".into());
     }
     if ctx.governing.iter().any(|g| g.preferred.is_some()) {
         return Some("switched although a governing group has a Preferred account".into());
     }
     let max = effective_threshold(&ctx.governing) - effective_margin(&ctx.governing);
-    match ctx.fresh_binding(&to) {
-        Ok((_, w)) if w.pct <= max => {}
-        _ => return Some(format!("target is not at or below {max:.0}% with a fresh reading")),
+    let max = max.min(effective_threshold(&ctx.governing).min(ctx.tuning.hard_limit_pct) - 0.0001);
+    if !has_headroom(ctx, &to, max) {
+        return Some(format!("target has no room under {max:.0}% with a fresh reading"));
     }
     let score = |id: &AccountId| ctx.observation(id).and_then(|o| weekly_score(o, ctx.now));
     let live_score = match (score(ctx.live?), score(&to)) {
@@ -440,8 +497,8 @@ fn threshold_pick_broken(ctx: &Ctx) -> Option<String> {
     else {
         return None;
     };
-    let (_, w) = ctx.fresh_binding(ctx.live?).ok()?;
-    if w.pct < effective_threshold(&ctx.governing).min(ctx.tuning.hard_limit_pct) {
+    let lw = lead(ctx, ctx.live?)?;
+    if lw < effective_threshold(&ctx.governing).min(ctx.tuning.hard_limit_pct) {
         return None;
     }
     let max = effective_threshold(&ctx.governing) - effective_margin(&ctx.governing);
@@ -467,14 +524,25 @@ fn decisions_keep_the_invariants_in_generated_situations() {
 fn the_generator_reaches_every_decision() {
     // Guard against a generator that never produces the interesting cases.
     let (mut switch, mut capacity, mut soonest, mut polled, mut balance, mut waited) = (0, 0, 0, 0, 0, 0);
+    let mut closing = 0;
     for seed in 1..=20_000 {
         let w = generate(seed);
         let ctx = w.ctx();
         if !poll_before_recovery(&ctx).is_empty() {
             polled += 1;
         }
-        if matches!(proactive(&ctx), Proactive::Switch { .. }) {
+        if let Proactive::Switch { to, .. } = proactive(&ctx) {
             switch += 1;
+            let hard = ctx.tuning.hard_limit_pct;
+            if ctx
+                .observation(&to)
+                .and_then(|o| closing_week(o, ctx.model, ctx.now))
+                .is_some_and(|c| {
+                    c.pct > effective_threshold(&ctx.governing) - effective_margin(&ctx.governing) && c.pct < hard
+                })
+            {
+                closing += 1;
+            }
         }
         if is_balancing(&ctx).is_some() {
             balance += 1;
@@ -500,7 +568,8 @@ fn the_generator_reaches_every_decision() {
             && polled > 100
             && balance > 50
             && waited > 10
-            && balance + waited > 100,
-        "{switch} {capacity} {soonest} {polled} {balance} {waited}"
+            && balance + waited > 100
+            && closing > 20,
+        "{switch} {capacity} {soonest} {polled} {balance} {waited} {closing}"
     );
 }

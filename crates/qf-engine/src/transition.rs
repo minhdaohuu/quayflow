@@ -557,6 +557,16 @@ impl Engine {
         }
         if r.ok {
             inner.progressed.insert(r.session_id.clone(), true);
+        } else {
+            // Every failed request is in the log, whether or not a failure shape or a recovery
+            // follows: a Mod that gives up between the two leaves this trace.
+            let labels = Engine::labels(&inner);
+            self.log.log(
+                "info",
+                "step.failed",
+                json!({"session": r.session_id, "turn": r.turn_id, "index": r.index, "agent": r.agent_id.as_deref().map(qf_model::api::log_tag), "model": r.model, "startedAt": r.started_at}),
+                &labels,
+            );
         }
         let env = self.env_of_session(&inner, &r.session_id);
         // A request means the prompt cache is warm: a weekly-balance switch waits. A session no

@@ -117,24 +117,47 @@ impl Engine {
             ),
             Some(h) if live.as_ref() == Some(h) => ("home", format!("{} is the home account and is live.", label(h))),
             Some(h) => {
-                let room =
-                    ctx.permitted(h).is_ok() && ctx.fresh_binding(h).is_ok_and(|(_, w)| w.pct <= threshold - margin);
-                let usage = match ctx.fresh_binding(h) {
-                    Ok((o, w)) => format!(
-                        "{:.0}% {} ({} old)",
+                // Judged as the policy judges a return home: every window with room (`headroom`; a
+                // closing week may be fuller), strictly below the trigger; and with the model the
+                // engine's own decision uses (none: every per-model window counts).
+                let dctx = Engine::ctx(&inner, env, None).ok_or_else(|| ApiErr::not_found("no environment"))?;
+                let target_max = (threshold - margin).min(threshold.min(hard) - 0.0001);
+                let refusal = match dctx.fresh_binding(h) {
+                    Ok((_, w)) if w.pct >= hard => Some(format!(
+                        "{:.0}% {} is at the limit",
                         w.pct,
-                        qf_model::window_name(&w.key),
-                        qf_policy::fmt_age(o.age_ms(now) / 1000)
-                    ),
+                        qf_model::window_name(&w.key)
+                    )),
+                    Ok((o, _)) => qf_policy::headroom(o, None, now, hard, target_max)
+                        .err()
+                        .map(|(pct, key, needed)| {
+                            format!(
+                                "{pct:.0}% {} needs {needed:.0}% or less",
+                                qf_model::window_name(&key)
+                            )
+                        }),
+                    Err(e) => Some(format!("needs a fresh reading: {}", e.explain())),
+                };
+                let room = dctx.permitted(h).is_ok() && refusal.is_none();
+                let usage = match dctx.fresh_binding(h) {
+                    Ok((o, _)) => {
+                        let (pct, key) = qf_policy::shown_level(o, None, now, hard);
+                        format!(
+                            "{pct:.0}% {} ({} old)",
+                            qf_model::window_name(&key),
+                            qf_policy::fmt_age(o.age_ms(now) / 1000)
+                        )
+                    }
                     Err(e) => e.explain(),
                 };
+                let hold = qf_policy::closing_hold(&dctx);
                 if !room {
                     (
                         "away",
                         format!(
-                            "Away from home: {} is not ready to return to ({usage}; needs fresh usage at or below {:.0}%).",
+                            "Away from home: {} is not ready to return to ({usage}; {}).",
                             label(h),
-                            threshold - margin
+                            refusal.as_deref().unwrap_or("not permitted by every running session's group")
                         ),
                     )
                 } else if pinned {
@@ -143,6 +166,16 @@ impl Engine {
                         format!(
                             "{} has room again ({usage}); the return waits until your pin ends.",
                             label(h)
+                        ),
+                    )
+                } else if let Some(w) = hold {
+                    (
+                        "deferred_closing",
+                        format!(
+                            "{} has room again ({usage}); the return waits for the live account's week ({:.0}%), which resets in {}.",
+                            label(h),
+                            w.pct,
+                            qf_policy::fmt_span(w.resets_at.unwrap_or(now) - now)
                         ),
                     )
                 } else if cooldown_left_s > 0 {

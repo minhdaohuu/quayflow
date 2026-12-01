@@ -1,7 +1,7 @@
 ---
 summary: Recovering a request that hit a usage limit - one switch, at most one retry, never replayed
 sources: [crates/qf-engine/src/recovery.rs, crates/qf-policy/src/lib.rs, mod/quayflow/hooks/step.ts, docs/user-guide.md]
-updated: 2026-11-28
+updated: 2026-12-01
 ---
 
 # Recovery from a usage limit
@@ -23,6 +23,8 @@ When a request fails on a usage limit, the Mod's request hook (`onStep` in
 Two callers at once (two sessions failing together) and a retry that is not Claude's own result.
 Engine tests use two callers (`simultaneous_failures_share_one_switch_and_both_retry`); Mod tests
 check exactly one retry ([Mod component](../components/mod.md)).
+
+- **Right after a switch** Claude Code re-initializes for the new account and the Mod may not reach the engine for up to about 30 s. A failed request that started before a recovery the hook received in the last 30 s then keeps trying until 5 s before the engine's share window for that recovery ends (25 s by default) and, failing that, retries once on the account already switched to (`shareLocally` in `step.ts`), only when the session's own readings show the limit and the engine was never reached. Failures the hook could not report are posted later with `skipped`; every failed step is logged as `step.failed` ([decision 2026-12-01](../raw/decisions/2026-12-01-closing-week-and-post-switch-retry.md)).
 
 ## See also
 

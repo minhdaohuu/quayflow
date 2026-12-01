@@ -205,6 +205,7 @@ fn ranks_break_close_choices_only() {
         rank,
         age_s: 0,
         score: None,
+        closing: None,
     };
     let r = rank_candidates(vec![
         c("x", 10.0, Rank::Normal),
@@ -600,6 +601,7 @@ fn close_scores_are_a_tie_that_rank_decides() {
         rank,
         age_s: 0,
         score,
+        closing: None,
     };
     let per_day = |d: f64| Some(d / 24.0);
     let r = rank_by_score(vec![
@@ -801,4 +803,233 @@ fn a_reading_dated_in_the_future_is_unknown_never_room() {
     // A minute ahead is clock skew, not a changed clock.
     w.obs[1] = obs("b", -1, &[("5h", 0.0, None)]);
     assert_eq!(switch_to(&proactive(&w.ctx())), Some("b"));
+}
+
+const H: i64 = 60 * MIN;
+
+/// The accounts of 2026-12-01: `a` (work) live near its five-hour limit; `b` (oesis_ai_1) with
+/// 13% of a week that resets in 5 hours; `c` at its five-hour limit; `d` with its week used up.
+fn closing_world() -> World {
+    let mut w = World::new();
+    w.accounts.push(acct("d", AccountKind::Organization));
+    w.groups[0].accounts.push(AccountId("d".into()));
+    w.groups[0].mode = Mode::Automatic;
+    w.obs = vec![
+        obs(
+            "a",
+            0,
+            &[("5h", 95.0, Some(NOW + 40 * MIN)), ("7d", 40.0, Some(NOW + 139 * H))],
+        ),
+        obs("b", 2, &[("5h", 0.0, None), ("7d", 87.0, Some(NOW + 5 * H))]),
+        obs(
+            "c",
+            9,
+            &[("5h", 100.0, Some(NOW + 3 * H)), ("7d", 88.0, Some(NOW + 36 * H))],
+        ),
+        obs("d", 2, &[("5h", 0.0, None), ("7d", 100.0, Some(NOW + 112 * H))]),
+    ];
+    w
+}
+
+#[test]
+fn the_rest_of_a_closing_week_is_used_before_it_resets() {
+    let w = closing_world();
+    let p = proactive(&w.ctx());
+    assert_eq!(switch_to(&p), Some("b"), "{p:?}");
+    let Proactive::Switch { reason, .. } = p else {
+        unreachable!()
+    };
+    assert!(
+        reason.contains("b at 0% five-hour") || reason.contains("b at 0%"),
+        "{reason}"
+    );
+    assert!(reason.contains("resets in 5 h"), "{reason}");
+    // The same account at 87% of a week that resets in 3 days is not worth a switch.
+    let mut w = closing_world();
+    w.obs[1] = obs("b", 2, &[("5h", 0.0, None), ("7d", 87.0, Some(NOW + 72 * H))]);
+    assert_eq!(switch_to(&proactive(&w.ctx())), None);
+    // With less than 3% of the closing week left, it is not worth a switch either.
+    let mut w = closing_world();
+    w.obs[1] = obs("b", 2, &[("5h", 0.0, None), ("7d", 98.0, Some(NOW + 5 * H))]);
+    assert_eq!(switch_to(&proactive(&w.ctx())), None);
+}
+
+#[test]
+fn recovery_prefers_a_closing_week_with_five_hour_room() {
+    // 18:02: `c` hit its limit; `a` had 83% of its five hours used, `b` none of them.
+    let mut w = closing_world();
+    w.live = AccountId("c".into());
+    w.obs[0] = obs(
+        "a",
+        2,
+        &[("5h", 83.0, Some(NOW + 3 * H)), ("7d", 40.0, Some(NOW + 139 * H))],
+    );
+    match recovery_target(&w.ctx()) {
+        RecoveryTarget::Capacity(c) => {
+            assert_eq!(c.id.as_str(), "b");
+            assert_eq!(c.pct, 0.0, "ranked by its five-hour window, not the closing week");
+            assert!(c.closing.is_some());
+        }
+        t => panic!("{t:?}"),
+    }
+}
+
+#[test]
+fn a_closing_week_is_used_up_to_the_hard_limit() {
+    let mut w = closing_world();
+    w.live = AccountId("b".into());
+    w.obs[0] = obs("a", 2, &[("5h", 10.0, None), ("7d", 20.0, Some(NOW + 120 * H))]);
+    w.obs[1] = obs("b", 0, &[("5h", 20.0, None), ("7d", 95.0, Some(NOW + 5 * H))]);
+    // 95% of the week is above the threshold, but the week is closing: stay.
+    let p = proactive(&w.ctx());
+    assert_eq!(switch_to(&p), None, "{p:?}");
+    let Proactive::None(why) = p else { unreachable!() };
+    assert!(why.contains("is used first"), "{why}");
+    // At the hard limit it is left like any account.
+    w.obs[1] = obs("b", 0, &[("5h", 20.0, None), ("7d", 99.0, Some(NOW + 5 * H))]);
+    assert_eq!(switch_to(&proactive(&w.ctx())), Some("a"));
+    // Its five-hour window still moves it at the threshold.
+    w.obs[1] = obs("b", 0, &[("5h", 90.0, Some(NOW + H)), ("7d", 95.0, Some(NOW + 5 * H))]);
+    assert_eq!(switch_to(&proactive(&w.ctx())), Some("a"));
+}
+
+#[test]
+fn balancing_to_a_closing_week_does_not_wait_for_idle() {
+    let mut w = closing_world();
+    w.obs[0] = obs("a", 0, &[("5h", 20.0, None), ("7d", 40.0, Some(NOW + 139 * H))]);
+    w.idle_ms = 0;
+    let p = proactive(&w.ctx());
+    assert_eq!(switch_to(&p), Some("b"), "{p:?}");
+    let Proactive::Switch { reason, .. } = p else {
+        unreachable!()
+    };
+    assert!(
+        reason.starts_with("weekly balance:") && reason.contains("used before it resets"),
+        "{reason}"
+    );
+    // A week that is not closing still waits for the environment to be idle.
+    w.obs[1] = obs("b", 2, &[("5h", 0.0, None), ("7d", 10.0, Some(NOW + 30 * H))]);
+    let p = proactive(&w.ctx());
+    assert!(
+        matches!(&p, Proactive::None(why) if why.contains("once this environment has been idle")),
+        "{p:?}"
+    );
+}
+
+#[test]
+fn return_home_waits_for_a_closing_week() {
+    let mut w = World::new();
+    w.groups[0].preferred = Some(AccountId("a".into()));
+    w.live = AccountId("b".into());
+    w.obs = vec![
+        obs("a", 2, &[("5h", 0.0, None), ("7d", 10.0, Some(NOW + 100 * H))]),
+        obs("b", 0, &[("5h", 10.0, None), ("7d", 90.0, Some(NOW + 5 * H))]),
+    ];
+    assert_eq!(switch_to(&proactive(&w.ctx())), None);
+    // Once the week is not closing, home comes first again.
+    w.obs[1] = obs("b", 0, &[("5h", 10.0, None), ("7d", 50.0, Some(NOW + 72 * H))]);
+    assert_eq!(switch_to(&proactive(&w.ctx())), Some("a"));
+}
+
+#[test]
+fn explain_names_a_closing_week() {
+    let w = closing_world();
+    let b = explain_all(&w.ctx())
+        .into_iter()
+        .find(|(id, _)| id.as_str() == "b")
+        .unwrap()
+        .1;
+    let text = b.expect("b is eligible");
+    assert!(text.contains("week closes in 5 h with 13% left"), "{text}");
+}
+
+#[test]
+fn a_sliver_of_a_closing_week_ranks_by_its_fullest_window() {
+    // No account has room under 75%: recovery's fallback. B has 1.5% of a closing week left,
+    // C has 40% of everything; C comes first.
+    let mut w = World::new();
+    w.live = AccountId("a".into());
+    w.obs = vec![
+        obs(
+            "a",
+            0,
+            &[("5h", 100.0, Some(NOW + H)), ("7d", 50.0, Some(NOW + 100 * H))],
+        ),
+        obs("b", 2, &[("5h", 0.0, None), ("7d", 98.5, Some(NOW + 4 * H))]),
+        obs("c", 2, &[("5h", 80.0, None), ("7d", 60.0, Some(NOW + 100 * H))]),
+    ];
+    match recovery_target(&w.ctx()) {
+        RecoveryTarget::Capacity(c) => {
+            assert_eq!(c.id.as_str(), "c", "{c:?}");
+        }
+        t => panic!("{t:?}"),
+    }
+}
+
+#[test]
+fn a_closing_week_left_at_the_threshold_goes_home() {
+    let mut w = World::new();
+    w.groups[0].preferred = Some(AccountId("a".into()));
+    w.live = AccountId("b".into());
+    w.obs = vec![
+        obs("a", 2, &[("5h", 0.0, None), ("7d", 10.0, Some(NOW + 100 * H))]),
+        // Its week closes, but its five hours are at the threshold: it is left, and home is the place.
+        obs("b", 0, &[("5h", 90.0, Some(NOW + H)), ("7d", 90.0, Some(NOW + 5 * H))]),
+        obs("c", 2, &[("5h", 0.0, None), ("7d", 5.0, Some(NOW + 20 * H))]),
+    ];
+    let p = proactive(&w.ctx());
+    assert!(
+        matches!(&p, Proactive::Switch { to, return_home: true, .. } if to.as_str() == "a"),
+        "{p:?}"
+    );
+}
+
+#[test]
+fn an_account_with_only_a_closing_week_is_explained_by_that_week() {
+    let mut w = World::new();
+    w.obs = vec![
+        obs("a", 0, &[("5h", 10.0, None)]),
+        obs("b", 2, &[("7d", 90.0, Some(NOW + 10 * H))]),
+    ];
+    let b = explain_all(&w.ctx())
+        .into_iter()
+        .find(|(id, _)| id.as_str() == "b")
+        .unwrap()
+        .1;
+    let text = b.expect("b is eligible");
+    assert!(text.starts_with("90% "), "{text}");
+}
+
+#[test]
+fn decisions_never_show_zero_for_an_account_with_only_a_closing_week() {
+    // Live: only a week, closing, at 92%: it stays, and says 92%, never "0%".
+    let mut w = World::new();
+    w.obs = vec![
+        obs("a", 0, &[("7d", 92.0, Some(NOW + 6 * H))]),
+        obs("b", 2, &[("5h", 10.0, None)]),
+    ];
+    let p = proactive(&w.ctx());
+    let Proactive::None(why) = &p else { panic!("{p:?}") };
+    assert!(why.contains("a at 92%"), "{why}");
+    assert!(closing_hold(&w.ctx()).is_some());
+    // A switch to an account whose only window is a closing week names that week.
+    let mut w = closing_world();
+    w.obs[1] = obs("b", 2, &[("7d", 87.0, Some(NOW + 5 * H))]);
+    let Proactive::Switch { to, reason, .. } = proactive(&w.ctx()) else {
+        panic!()
+    };
+    assert_eq!(to.as_str(), "b");
+    assert!(reason.contains("b at 87%"), "{reason}");
+    assert!(!reason.contains("b at 0%"), "{reason}");
+}
+
+#[test]
+fn a_live_week_held_for_its_rest_is_the_closing_hold() {
+    let mut w = closing_world();
+    // a: 5h 40%, week 90% closing in 6 h: below the trigger, it stays for the week.
+    w.obs[0] = obs("a", 0, &[("5h", 40.0, Some(NOW + H)), ("7d", 90.0, Some(NOW + 6 * H))]);
+    assert_eq!(closing_hold(&w.ctx()).map(|x| x.pct), Some(90.0));
+    // At the trigger by its five hours it is left anyway: no hold.
+    w.obs[0] = obs("a", 0, &[("5h", 90.0, Some(NOW + H)), ("7d", 90.0, Some(NOW + 6 * H))]);
+    assert!(closing_hold(&w.ctx()).is_none());
 }

@@ -17,7 +17,7 @@ Per-token fields (all optional except uuid):
     uuid, org, email, org_type            identity returned by /profile
     five_hour, seven_day                  utilization in percent (null = window absent)
     five_hour_reset_s, seven_day_reset_s  seconds from now until the window resets
-    models                                [{"name": "Opus", "percent": 40, "reset_s": 3600}]
+    models                                [{"name": "Opus", "percent": 40, "reset_s": 432000}]
     status                                HTTP status for /usage (200 default; 429, 401, 500 ...)
     retry_after                           Retry-After seconds sent with a 429
     profile_status                        HTTP status for /profile (200 default)
@@ -47,10 +47,16 @@ def iso_in(seconds):
     return t.isoformat(timespec="milliseconds")
 
 
-def window(pct, reset_s):
+# Default reset times: an hour for the five-hour window, five days for weekly windows (a week
+# that resets within a day is "closing" and changes decisions, so tests ask for one explicitly).
+FIVE_HOUR_RESET_S = 3600
+WEEK_RESET_S = 5 * 86400
+
+
+def window(pct, reset_s, default_s=FIVE_HOUR_RESET_S):
     if pct is None:
         return None
-    return {"utilization": pct, "resets_at": iso_in(reset_s if reset_s is not None else 3600)}
+    return {"utilization": pct, "resets_at": iso_in(reset_s if reset_s is not None else default_s)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -102,10 +108,10 @@ class Handler(BaseHTTPRequestHandler):
         if code != 200:
             return self.send_json(code, {"type": "error", "error": {"type": "api_error"}})
         limits = [{"scope": {"model": {"display_name": m["name"]}}, "percent": m["percent"],
-                   "resets_at": iso_in(m.get("reset_s", 3600))} for m in acct.get("models", [])]
+                   "resets_at": iso_in(m.get("reset_s", WEEK_RESET_S))} for m in acct.get("models", [])]
         return self.send_json(200, {
             "five_hour": window(acct.get("five_hour"), acct.get("five_hour_reset_s")),
-            "seven_day": window(acct.get("seven_day"), acct.get("seven_day_reset_s")),
+            "seven_day": window(acct.get("seven_day"), acct.get("seven_day_reset_s"), WEEK_RESET_S),
             "limits": limits,
         })
 
