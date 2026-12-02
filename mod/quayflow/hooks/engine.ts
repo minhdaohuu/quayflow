@@ -396,7 +396,7 @@ async function applyLink($: EngineInterface, ticket: number, link: QuayLink): Pr
 }
 
 /** The session clock (a test moves it), else the system's. */
-async function clockNow($: EngineInterface): Promise<number> {
+export async function clockNow($: EngineInterface): Promise<number> {
   return $.clock.now().catch(() => Date.now())
 }
 
@@ -408,7 +408,7 @@ export const START_RETRY_MS = 60_000
  * started, or is starting). Never for no consent, an intentional stop (`quayflow stop`),
  * no install or an incompatible engine; `start --if-consented` refuses the first two anyway.
  */
-function startable(): boolean {
+export function startable(): boolean {
   const r = Q.link.reason
   return !Q.link.on && (r === 'unreachable' || r === 'start_failed' || r === 'connecting')
 }
@@ -454,19 +454,6 @@ export async function waitReady($: EngineInterface, waitMs: number): Promise<boo
   } catch {
     return true
   }
-}
-
-/**
- * Whether Quayflow may act for this request, after it ran. A failed request (maybe a
- * usage limit) brings the link up and waits for it, up to 35 s: covering `quayflow
- * start`'s own 20 s and the handshake. After a request that succeeded nothing waits:
- * a stopped engine is started in the background for the next request.
- */
-export async function linkReady($: EngineInterface, failed: boolean): Promise<boolean> {
-  if (Q.link.on) return true
-  if (failed) return ensureLink($, 35_000)
-  void ensureLink($, 30_000).catch(() => {})
-  return false
 }
 
 /**

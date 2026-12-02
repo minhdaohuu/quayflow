@@ -69,3 +69,26 @@ counts and the 2026-11-30 results in `docs/acceptance.md`, shipped items in `doc
 ## [2026-11-30] ingest | release v0.5.1
 `CHANGELOG.md` [0.5.1]: the accept review's ignored Wait for idle toggle (already in components/mod) and the docs
 review after v0.5.0. Lint: the pages changed in the docs review were checked against the code; no other page changed.
+
+## [2026-12-01] ingest | closing weeks and the post-switch retry
+Decision record [2026-12-01](raw/decisions/2026-12-01-closing-week-and-post-switch-retry.md), from the owner's logs:
+a main-thread usage-limit failure right after a teammate's recovery was not recovered (the Mod could not reach the
+engine while Claude Code re-initialized for the new account), and an account with 13% of a week closing in 5 h was
+skipped as "87%". Pages: concepts/switching, concepts/weekly-balancing, concepts/recovery, components/policy, components/mod.
+/code-review of the change, fixed before commit: a sliver (over 97%) of a closing week ranks by the fullest window;
+return home when the live account is left anyway; the Mod stops reconnecting 25 s after the recovery (inside the
+engine's 30 s share window), shares a failure that arrived during the recovery call, and posts skipped failures once.
+Second /code-review: the local share now needs the session's readings at 100% and an engine never reached; the share
+window comes from the engine (`shareWindowS`); skipped failures survive /clear and a failed post; the explanation's home
+state uses `headroom` and `deferred_closing`; logged agent ids are filtered (`log_tag`). Pages: concepts/recovery.
+Third /code-review: a near-simultaneous failure is shared; a failure the engine took is never retried locally; the
+remembered recovery is per session; the explanation's home state uses the model the engine decides with (none).
+Docs sync after the change: README, Mod README, user guide, tech spec, acceptance, folder CLAUDE.md files; wiki
+concepts/switching, concepts/weekly-balancing, concepts/recovery, facts/claude-code (re-initialization after a
+switch, 2.1.332), lessons/test-gaps (a host that is never briefly away). `quayflow last` counts a late `link_off`.
+
+## [2026-12-01] ingest | model-aware decisions
+Decision record [2026-12-01](raw/decisions/2026-12-01-model-aware-decisions.md): `decide` judged every per-model
+weekly window; it now uses the running sessions' models (`Models`, `Engine::env_models`, each thread's latest;
+`Engine::recovery_models` for a recovery's target). Two review rounds on the same day. Pages: concepts/switching,
+components/policy (30,000 generated situations with model sets).

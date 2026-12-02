@@ -432,6 +432,10 @@ pub struct RecoverResponse {
     /// Every approved account was at its limit: when the soonest one is available (ms).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub available_at: Option<i64>,
+    /// With a switch: how long after it (s) a concurrent failure is retried on it
+    /// (`concurrentWindowS`), so the Mod shares it within the same window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share_window_s: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -457,7 +461,32 @@ pub struct FailureShape {
     pub rate_limits: Vec<SessionRateLimit>,
     #[serde(default)]
     pub simulated: bool,
+    /// The subagent or teammate whose request failed (none: the main thread).
+    #[serde(default)]
+    pub agent_id: Option<String>,
+    /// Set when the Mod could not take this failure to the engine as it happened, and posts it
+    /// once the link is back: `link_off`, `aborted`, or `retried_locally`
+    /// (it shared a recovery it already had, see the Mod's `shareLocally`).
+    #[serde(default)]
+    pub skipped: Option<String>,
+    /// When the request failed (ms since the epoch), for a failure posted later.
+    #[serde(default)]
+    pub failed_at: Option<i64>,
 }
+
+/// An id the Mod sends (a subagent or teammate id), as it may be logged: letters, digits, `-` and
+/// `_`, at most 64 characters; anything else is logged as `other`, so no free text reaches the log.
+pub fn log_tag(s: &str) -> &str {
+    let ok = !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if ok {
+        s
+    } else {
+        "other"
+    }
+}
+
+/// The reasons a Mod may give in [`FailureShape::skipped`]; anything else is logged as `other`.
+pub const SKIPPED_REASONS: [&str; 3] = ["link_off", "aborted", "retried_locally"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -611,7 +640,7 @@ pub struct ExplainView {
     /// The Preferred (home) account of every governing group, when they agree.
     #[serde(default)]
     pub home: Option<AccountId>,
-    /// "none" | "home" (live is home) | "ready" | "deferred_pin" | "deferred_cooldown" | "away".
+    /// "none" | "home" (live is home) | "ready" | "deferred_pin" | "deferred_closing" | "deferred_cooldown" | "away".
     pub home_state: String,
     pub home_detail: String,
     pub pinned: bool,

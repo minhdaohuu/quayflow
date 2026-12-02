@@ -30,7 +30,7 @@ If you have more than one Claude subscription, for example a work seat and a per
 |  | `/login` by hand | Quayflow |
 |---|---|---|
 | Interactive session hits its limit | The request fails; you sign in again in the browser and repeat it | In Automatic mode: the same request is retried once on an account with room, and the answer arrives. You do nothing |
-| Session near its limit | You notice late | Automatic switches before the wall (85% by default); Suggest asks first |
+| Session near its limit | You notice late | Automatic switches before the wall (85% by default; a week about to reset is used up to its limit first); Suggest asks first |
 | Which account to use | You check each one's usage yourself | Fresh usage of every account, side by side; switches go, within your groups, to the account whose weekly allowance would be lost soonest (ranks break close choices) |
 | `claude -p` job hits the limit | Fails with exit code 1 | One switch, one retry, normal answer, exit code 0 |
 | Several jobs hit it at once | All fail | One shared switch; each job retries once |
@@ -139,7 +139,7 @@ Details: [acceptance results](docs/acceptance.md).
    Quayflow · work-01 · Automatic · 5h 62% · 7d 40%
    ```
 
-   Near the threshold (85%), or earlier when another account's weekly allowance would otherwise expire unused, Quayflow switches to the account whose weekly allowance would be lost soonest. A switch for weekly balance waits until no session in the environment has worked for 5 minutes, so it never makes a working session process its conversation again; a group with a home (Preferred) account returns home instead. If a request hits the limit first, it switches and retries that request once. Either way your next answer arrives in the same session, and the transcript says what happened:
+   Near the threshold (85%), or earlier when another account's weekly allowance would otherwise expire unused, Quayflow switches to the account whose weekly allowance would be lost soonest. Each window is judged on its own, and a week that resets within 24 hours is used up first: such an account is a target while at least 3% of that week is left, and once live it stays until that week reaches 99%. A switch for weekly balance waits until no session in the environment has worked for 5 minutes, so it does not make a working session process its conversation again; a move to an account whose week is about to close does not wait, since busy sessions would wait past its reset. A group with a home (Preferred) account returns home instead, once the live account's closing week is used. If a request hits the limit first, it switches and retries that request once. Either way your next answer arrives in the same session, and the transcript says what happened:
 
    ```text
    ● quayflow: Quayflow: Switched to work-02 (usage-limit recovery). Each session uses it from its next request; …
@@ -168,7 +168,7 @@ returns Claude's normal JSON with exit code 0: Quayflow switched to `work-02` an
 19:53:51 adoption           used: work-02, ok: true              <- the retry ran on work-02
 ```
 
-When Quayflow does not switch (every account is at its limit, or the group is not in Automatic), the job gets Claude's own result, unchanged. Your script asks what happened with the `session_id` from Claude's output:
+When Quayflow does not retry (every account is at its limit, or the group is not in Automatic), the job gets Claude's own result, unchanged. Your script asks what happened with the `session_id` from Claude's output:
 
 ```text
 $ quayflow last --session a04910ad-30f6-4c2a-8bd8-94a317333a02
@@ -178,7 +178,7 @@ Session a04910ad-30f6-4c2a-8bd8-94a317333a02: not recovered
   why:          Suggest mode: no automatic switch; /quay accept switches to work-02
 ```
 
-`--json` gives the same as JSON: `outcome` (`recovered`, `all_exhausted` or `not_recovered`) and `availableAt`, the time to run again (`null` when none applies).
+`--json` gives the same as JSON: `outcome` (`recovered`, `all_exhausted`, `not_recovered`, or `no_limit` when nothing is recorded) and `availableAt`, the time to run again (`null` when none applies).
 
 <details>
 <summary><b>Recipes: nightly jobs and self-healing agent loops</b></summary>
@@ -253,7 +253,7 @@ flowchart LR
 ```
 
 - **The engine** (`quayflow`) runs in the background for your user. It reads each account's 5-hour, 7-day and per-model windows (the live account every minute, idle accounts every ten minutes), decides by your groups and modes, and swaps the login atomically under Claude's own locks (the login files, or Claude's Keychain item on macOS).
-- **The Mod** runs inside every Claude session. It draws the status line and the `/quay` pane, reports which account each request used, and on a confirmed usage limit asks the engine for one switch and retries that request once.
+- **The Mod** runs inside every Claude session. It draws the status line and the `/quay` pane, reports which account each request used, and on a confirmed usage limit asks the engine for one switch and retries that request once. If the engine cannot be reached right after such a switch (Claude Code re-initializes for the new account), a request that failed at the same limit is retried once on the account already switched to, within the engine's share window (25 s after the switch by default), and the failure is reported once the engine is back.
 - **Every switch is verified.** If a client's next request did not use the new account, in-place switching turns off for that Claude version.
 - **Lanes** keep one session on a different account in a separate environment that still links your shared Claude setup.
 
@@ -285,7 +285,7 @@ The switch sequence and the recovery rules, step by step: [technical specificati
 
 **What if the engine is down?** Claude works as usual. The status line says so, and headless runs are untouched.
 
-**Does a switch break the prompt cache?** The cache is per account, so the first request after a switch reprocesses the conversation once. That is why a switch for weekly balance waits until the environment has been idle 5 minutes, when the cache has expired anyway; a switch at the threshold or for a usage limit does not wait.
+**Does a switch break the prompt cache?** The cache is per account, so the first request after a switch reprocesses the conversation once. That is why a switch for weekly balance waits until the environment has been idle 5 minutes, when the cache has expired anyway. A switch at the threshold, for a usage limit, or to an account whose week resets within 24 hours does not wait.
 
 ## Safety
 

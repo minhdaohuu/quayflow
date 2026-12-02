@@ -11,14 +11,6 @@ use qf_model::*;
 use qf_policy::Exclusion;
 use serde_json::{json, Value};
 
-/// Whether a window limits requests of `model` (5h, 7d and the model's own weekly window).
-fn applies(w: &Window, model: Option<&str>) -> bool {
-    match (w.key.strip_prefix("7d:"), model) {
-        (Some(m), Some(model)) => model_matches(m, model),
-        _ => true,
-    }
-}
-
 fn identity_of(login: &qf_vault::Login) -> IdentityView {
     let s = |k: &str| {
         login
@@ -40,15 +32,17 @@ fn identity_of(login: &qf_vault::Login) -> IdentityView {
 impl Engine {
     /// The decision inputs of `env` for the "Why this account?" review: every account's
     /// status (live, eligible, excluded, unknown) with its reason and observation age, the
-    /// threshold, margin and cooldown, and the home account's state. Read-only.
-    pub fn explain(&self, env: &EnvId, session_id: Option<&str>) -> Result<ExplainView, ApiErr> {
+    /// threshold, margin and cooldown, and the home account's state. Read-only. Judged for the
+    /// models of the sessions running in `env` ([`Engine::env_models`]), as the engine's own
+    /// decision is (a switch moves all of them); the asking session is one of them.
+    pub fn explain(&self, env: &EnvId, _session_id: Option<&str>) -> Result<ExplainView, ApiErr> {
         let inner = self.lock();
         let st = inner
             .envs
             .get(env)
             .ok_or_else(|| ApiErr::not_found(format!("no environment \"{env}\"")))?;
-        let model = session_id.and_then(|s| inner.session_model.get(s)).map(String::as_str);
-        let ctx = Engine::ctx(&inner, env, model).ok_or_else(|| ApiErr::not_found("no environment"))?;
+        let ctx = Engine::ctx(&inner, env, self.env_models(&inner, env))
+            .ok_or_else(|| ApiErr::not_found("no environment"))?;
         let cfg = &inner.config;
         let now = now_ms();
         let threshold = qf_policy::effective_threshold(&ctx.governing);
@@ -64,12 +58,12 @@ impl Engine {
         let mut candidates = vec![];
         for a in &cfg.accounts {
             let obs = ctx.observation(&a.id);
-            let w = obs.and_then(|o| o.binding_for(model));
+            let w = obs.and_then(|o| o.binding_for(&ctx.models));
             let fresh = ctx.fresh_binding(&a.id).is_ok();
-            let exhausted = obs.is_some_and(|o| o.windows.iter().any(|w| w.pct >= hard && applies(w, model)));
+            let exhausted = obs.is_some_and(|o| o.windows.iter().any(|w| w.pct >= hard && ctx.models.applies(w)));
             let available_at = obs
                 .filter(|_| exhausted)
-                .and_then(|o| qf_policy::available_at_for(o, hard, now, model));
+                .and_then(|o| qf_policy::available_at_for(o, hard, now, &ctx.models));
             let result = explained.iter().find(|(id, _)| id == &a.id).map(|(_, r)| r.clone());
             let (status, reason) = match result {
                 Some(Ok(why)) => ("eligible", why),
@@ -117,24 +111,45 @@ impl Engine {
             ),
             Some(h) if live.as_ref() == Some(h) => ("home", format!("{} is the home account and is live.", label(h))),
             Some(h) => {
-                let room =
-                    ctx.permitted(h).is_ok() && ctx.fresh_binding(h).is_ok_and(|(_, w)| w.pct <= threshold - margin);
-                let usage = match ctx.fresh_binding(h) {
-                    Ok((o, w)) => format!(
-                        "{:.0}% {} ({} old)",
+                // Judged as the policy judges a return home: every window with room (`headroom`; a
+                // closing week may be fuller), strictly below the trigger.
+                let target_max = (threshold - margin).min(threshold.min(hard) - 0.0001);
+                let refusal = match ctx.fresh_binding(h) {
+                    Ok((_, w)) if w.pct >= hard => Some(format!(
+                        "{:.0}% {} is at the limit",
                         w.pct,
-                        qf_model::window_name(&w.key),
-                        qf_policy::fmt_age(o.age_ms(now) / 1000)
-                    ),
+                        qf_model::window_name(&w.key)
+                    )),
+                    Ok((o, _)) => qf_policy::headroom(o, &ctx.models, now, hard, target_max)
+                        .err()
+                        .map(|(pct, key, needed)| {
+                            format!(
+                                "{pct:.0}% {} needs {needed:.0}% or less",
+                                qf_model::window_name(&key)
+                            )
+                        }),
+                    Err(e) => Some(format!("needs a fresh reading: {}", e.explain())),
+                };
+                let room = ctx.permitted(h).is_ok() && refusal.is_none();
+                let usage = match ctx.fresh_binding(h) {
+                    Ok((o, _)) => {
+                        let (pct, key) = qf_policy::shown_level(o, &ctx.models, now, hard);
+                        format!(
+                            "{pct:.0}% {} ({} old)",
+                            qf_model::window_name(&key),
+                            qf_policy::fmt_age(o.age_ms(now) / 1000)
+                        )
+                    }
                     Err(e) => e.explain(),
                 };
+                let hold = qf_policy::closing_hold(&ctx);
                 if !room {
                     (
                         "away",
                         format!(
-                            "Away from home: {} is not ready to return to ({usage}; needs fresh usage at or below {:.0}%).",
+                            "Away from home: {} is not ready to return to ({usage}; {}).",
                             label(h),
-                            threshold - margin
+                            refusal.as_deref().unwrap_or("not permitted by every running session's group")
                         ),
                     )
                 } else if pinned {
@@ -143,6 +158,16 @@ impl Engine {
                         format!(
                             "{} has room again ({usage}); the return waits until your pin ends.",
                             label(h)
+                        ),
+                    )
+                } else if let Some(w) = hold {
+                    (
+                        "deferred_closing",
+                        format!(
+                            "{} has room again ({usage}); the return waits for the live account's week ({:.0}%), which resets in {}.",
+                            label(h),
+                            w.pct,
+                            qf_policy::fmt_span(w.resets_at.unwrap_or(now) - now)
                         ),
                     )
                 } else if cooldown_left_s > 0 {
@@ -337,12 +362,15 @@ impl Engine {
             .clone()
             .filter(|_| st.unknown.is_none() && st.mixed.is_none())
             .ok_or_else(|| ApiErr::refused("no registered login is live here to pin"))?;
-        let reset = inner
-            .observations
-            .iter()
-            .find(|o| o.account == live)
-            .and_then(|o| o.binding())
-            .and_then(|w| w.resets_at);
+        let reset = {
+            let models = self.env_models(&inner, env);
+            inner
+                .observations
+                .iter()
+                .find(|o| o.account == live)
+                .and_then(|o| o.binding_for(&models))
+                .and_then(|w| w.resets_at)
+        };
         let pin = Pin {
             account: live.clone(),
             until: qf_policy::pin_until(now, &inner.config.tuning, reset),

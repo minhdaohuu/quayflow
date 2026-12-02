@@ -46,6 +46,7 @@ describe('overview and decisions', () => {
 
   for (const [state, words] of [
     ['deferred_pin', 'Home ready, return deferred (pinned)'],
+    ['deferred_closing', 'Home ready, return deferred (week closing)'],
     ['away', 'Away from home'],
     ['ready', 'Home ready'],
   ] as const) {

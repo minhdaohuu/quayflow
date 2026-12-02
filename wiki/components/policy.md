@@ -1,7 +1,7 @@
 ---
 summary: qf-policy - pure decisions (eligibility, proactive switch, recovery target) checked by generated invariants
 sources: [crates/qf-policy/CLAUDE.md, crates/qf-policy/src/lib.rs, crates/qf-policy/src/invariants.rs, crates/qf-policy/src/tests.rs]
-updated: 2026-11-28
+updated: 2026-12-01
 ---
 
 # Policy (`crates/qf-policy`)
@@ -20,7 +20,7 @@ switch), decide. Rules: [qf-policy/CLAUDE.md](../../crates/qf-policy/CLAUDE.md).
 
 ## How it is tested
 
-[invariants.rs](../../crates/qf-policy/src/invariants.rs) generates 20,000 situations and checks
+[invariants.rs](../../crates/qf-policy/src/invariants.rs) generates 30,000 situations (with model sets: unknown, one model, two) and checks
 the project rules in `check()`. A failure prints its seed (`QF_INVARIANT_SEED=<n>`). The generator's
 value lists matter: the margin-0 loop in 0.5.0 was invisible until readings equal to thresholds were
 added ([lessons](../lessons/test-gaps.md)). A new decision gets a rule in `check()`, not only an example test.
@@ -28,6 +28,8 @@ added ([lessons](../lessons/test-gaps.md)). A new decision gets a rule in `check
 ## Known gap
 
 `Ctx` has no notion of other environments, so policy can pick an account another lane holds (held in the [0.5.0 review](../raw/reviews/2026-11-28-pre-0.5.0.md)).
+
+- Windows are judged one by one (`headroom`, `lead_level`, `closing_week`); `invariants.rs` checks lead levels in the trigger rules, no ping-pong and no return home from a closing week ([decision 2026-12-01](../raw/decisions/2026-12-01-closing-week-and-post-switch-retry.md)).
 
 ## See also
 

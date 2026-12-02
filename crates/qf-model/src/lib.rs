@@ -148,15 +148,11 @@ impl Observation {
             .max_by(|a, b| a.pct.partial_cmp(&b.pct).unwrap_or(std::cmp::Ordering::Equal))
     }
 
-    /// Windows relevant to a model: 5h, 7d and the model's own weekly window.
-    pub fn binding_for(&self, model: Option<&str>) -> Option<&Window> {
+    /// The fullest window that applies to `models` ([`Models::applies`]).
+    pub fn binding_for(&self, models: &Models) -> Option<&Window> {
         self.windows
             .iter()
-            .filter(|w| match (w.key.strip_prefix("7d:"), model) {
-                (Some(m), Some(model)) => model_matches(m, model),
-                (Some(_), None) => true,
-                (None, _) => true,
-            })
+            .filter(|w| models.applies(w))
             .max_by(|a, b| a.pct.partial_cmp(&b.pct).unwrap_or(std::cmp::Ordering::Equal))
     }
 
@@ -189,6 +185,89 @@ pub fn fmt_span(ms: i64) -> String {
 /// A usage window's key as people read it: "5h", "7d", "7d Opus" (the key "7d:Opus").
 pub fn window_name(key: &str) -> String {
     key.replacen(':', " ", 1)
+}
+
+/// The models a decision is for: one session's model (a recovery), the models of the sessions
+/// running in an environment (a proactive decision: a switch moves all of them), or unknown.
+/// A per-model weekly window (`7d:<model>`) limits only requests of its model, so it applies when
+/// it matches a known model, and always while some model is unknown (the cautious side: a
+/// session that has not reported its model yet could be using any). The known models are kept
+/// either way: a switch target's plan must serve each of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Models<'a> {
+    known: Vec<&'a str>,
+    unknown: bool,
+}
+
+impl Default for Models<'_> {
+    fn default() -> Self {
+        Models::any()
+    }
+}
+
+impl<'a> Models<'a> {
+    /// Unknown: every per-model window applies.
+    pub fn any() -> Self {
+        Models {
+            known: vec![],
+            unknown: true,
+        }
+    }
+
+    /// One session's model, or unknown.
+    pub fn one(model: Option<&'a str>) -> Self {
+        Models::of([model])
+    }
+
+    /// The models of several sessions (`None`: a session whose model is not known). With none at
+    /// all, unknown: the next session's model is not known either.
+    pub fn of(models: impl IntoIterator<Item = Option<&'a str>>) -> Self {
+        let mut out = Models {
+            known: vec![],
+            unknown: false,
+        };
+        let mut seen = false;
+        for m in models {
+            seen = true;
+            out = out.with(m);
+        }
+        if !seen {
+            out.unknown = true;
+        }
+        out
+    }
+
+    /// These and one more (`None`: one more whose model is not known).
+    pub fn with(mut self, model: Option<&'a str>) -> Self {
+        match model {
+            Some(m) if !self.known.contains(&m) => {
+                self.known.push(m);
+                self.known.sort_unstable();
+            }
+            Some(_) => {}
+            None => self.unknown = true,
+        }
+        self
+    }
+
+    /// The known models (a switch target's plan must serve each).
+    pub fn list(&self) -> &[&'a str] {
+        &self.known
+    }
+
+    /// Whether some model is not known (every per-model window applies).
+    pub fn unknown(&self) -> bool {
+        self.unknown
+    }
+
+    /// Whether `w` limits a request of one of these models: 5h, 7d and the known models' own
+    /// weekly windows; every per-model window while some model is unknown.
+    pub fn applies(&self, w: &Window) -> bool {
+        match w.key.strip_prefix("7d:") {
+            Some(m) => self.unknown || self.known.iter().any(|model| model_matches(m, model)),
+            None => true,
+        }
+    }
 }
 
 /// A per-model window label ("Opus", "Sonnet 4.6") matches a model id ("claude-opus-5-5")
@@ -500,8 +579,28 @@ mod tests {
             carried_since: None,
         };
         assert_eq!(o.binding().unwrap().key, "7d:Opus");
-        assert_eq!(o.binding_for(Some("claude-sonnet-5-5")).unwrap().key, "7d");
-        assert_eq!(o.binding_for(Some("claude-opus-5-5")).unwrap().key, "7d:Opus");
+        assert_eq!(
+            o.binding_for(&Models::one(Some("claude-sonnet-5-5"))).unwrap().key,
+            "7d"
+        );
+        assert_eq!(
+            o.binding_for(&Models::one(Some("claude-opus-5-5"))).unwrap().key,
+            "7d:Opus"
+        );
+        assert_eq!(o.binding_for(&Models::any()).unwrap().key, "7d:Opus");
+        // Several sessions: a window applies when it matches any of their models.
+        let both = Models::of([Some("claude-sonnet-5-5"), Some("claude-opus-5-5")]);
+        assert_eq!(o.binding_for(&both).unwrap().key, "7d:Opus");
+        // One session whose model is not known yet: every window applies, and the known model
+        // is still kept (a target's plan must serve it).
+        let mixed = Models::of([Some("claude-sonnet-5-5"), None]);
+        assert_eq!(o.binding_for(&mixed).unwrap().key, "7d:Opus");
+        assert_eq!(mixed.list(), &["claude-sonnet-5-5"]);
+        assert!(mixed.unknown());
+        assert_eq!(Models::of([]), Models::any());
+        assert_eq!(Models::one(None), Models::any());
+        assert_eq!(Models::default(), Models::any());
+        assert_eq!(Models::of([Some("b"), Some("a"), Some("b")]).list(), &["a", "b"]);
     }
 
     #[test]

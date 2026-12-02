@@ -1,7 +1,7 @@
 ---
 summary: The Mod - Claude Code plugin with the request hook, engine link, status line and the /quay pane
 sources: [mod/CLAUDE.md, mod/quayflow/hooks/step.ts, mod/quayflow/hooks/pane.tsx, mod/quayflow/hooks/groupedit.tsx, mod/quayflow/tests/pane.test.tsx]
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 # The Mod (`mod/quayflow`)
@@ -24,6 +24,8 @@ notes in the root `CLAUDE.md` ("Mod notes").
 - A preview (What if) must follow the engine's rules or say it is a preview; the 0.5.0 review found it predicting switches the engine never makes.
 - A control must reach the request it describes. The switch review offered **Wait for idle** when accepting a suggestion, but `/v1/accept` has no idle wait, so the toggle did nothing (found by the docs review after 0.5.0; the toggle now shows only for a manual switch, and `pane.test.tsx` checks both reviews).
 - Tests talk to a fake engine world that does not change its state after a POST, so "saved, then gone from the draft" is not exercised. The TypeScript type check is skipped in CI without Claude Code's declaration file.
+
+- The request hook keeps the newest recovery (`recovery` atom) and the failures it could not report (`skipped` atom) in session state, so both survive a reload; see [Recovery](../concepts/recovery.md) ([decision 2026-12-01](../raw/decisions/2026-12-01-closing-week-and-post-switch-retry.md)).
 
 ## See also
 

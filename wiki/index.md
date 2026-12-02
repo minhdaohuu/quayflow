@@ -35,6 +35,8 @@ For users, the published docs are the [README](../README.md) and [docs/](../docs
 
 - [2026-11-25 Weekly balancing decisions](raw/decisions/2026-11-25-weekly-balancing.md): The eight decisions behind weekly balancing, as agreed on 2026-11-25
 - [2026-11-28 Weekly balance waits for idle sessions](raw/decisions/2026-11-28-balance-idle-wait.md): A weekly-balance switch waits until the environment has been idle 5 minutes (decided 2026-11-28, before 0.5.0)
+- [2026-12-01 Closing weeks, per-window room, and the post-switch retry](raw/decisions/2026-12-01-closing-week-and-post-switch-retry.md): A week about to close is used up, windows are judged one by one, and a failure right after a switch is retried without the engine (decided 2026-12-01, before 0.6.0)
+- [2026-12-01 Model-aware decisions](raw/decisions/2026-12-01-model-aware-decisions.md): Proactive decisions judge per-model weekly windows with the running sessions' models, not all of them (decided 2026-12-01, before 0.6.0)
 - [2026-11-30 Review: the balancing idle wait](raw/reviews/2026-11-30-idle-wait.md): Review of the balancing idle wait (0a7fd05..e73cf66) before v0.5.0; five fixes, one race held
 - [2026-11-28 Review before 0.5.0](raw/reviews/2026-11-28-pre-0.5.0.md): Full review of v0.4.0..aca0c9a before 0.5.0; four bugs fixed, three items held
 - [2026-11-28 Review before 0.5.0: low findings](raw/reviews/2026-11-28-pre-0.5.0-low-findings.md): The low-severity findings of the 2026-11-28 review that the wiki pages cite, not fixed in 0.5.0

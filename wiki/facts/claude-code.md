@@ -1,7 +1,7 @@
 ---
 summary: Undocumented Claude Code behavior Quayflow depends on - where the code relies on each fact, how it is confirmed, by version
 sources: [docs/known-limits.md, docs/tech-spec.md, crates/qf-adapter/src/canary.rs, crates/qf-adapter/src/lock.rs]
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 # Claude Code facts
@@ -19,6 +19,7 @@ each fact and how it is confirmed, so a change in Claude Code can be traced to t
 | The usage and profile endpoints and their shapes | [qf-provider](../../crates/qf-provider/src/lib.rs) | Every poll; a refusal or a new shape leaves readings stale ([Freshness](../concepts/freshness.md)) |
 | The token service and Claude Code's public client | `refresh_idle` ([Logins and refresh](../concepts/logins-and-refresh.md)) | Each idle refresh; a refused refresh token sets the account aside |
 | The session registry (`<env>/sessions/<pid>.json`) | `sessions.rs` in qf-adapter | `/quay` session list; fake-environment suites |
+| After a switch, Claude Code re-initializes account-scoped state; the Mod may not reach the engine for up to about 30 s | `reconnect` and `shareLocally` in [step.ts](../../mod/quayflow/hooks/step.ts) ([Recovery](../concepts/recovery.md)) | Seen in the owner's logs on Windows, 2.1.332, 2026-12-01 ([decision](../raw/decisions/2026-12-01-closing-week-and-post-switch-retry.md)); not observed on Linux or macOS yet |
 
 ## Versions observed
 
@@ -26,7 +27,7 @@ each fact and how it is confirmed, so a change in Claude Code can be traced to t
 |---|---|---|
 | 2.1.316 | Windows | [acceptance](../../docs/acceptance.md), tech spec §3 |
 | 2.1.319 | Linux, macOS | [acceptance](../../docs/acceptance.md), tech spec §1b |
-| 2.1.332 (and 2.1.330 in the same environment) | Windows | [acceptance](../../docs/acceptance.md#windows-2026-11-30-before-v050): `real-switching.ps1` 13/13, `real-lanes.ps1` 8/8, `real-headless.ps1` X4 7/7 (local build `94c4dc7`), and X1 7/7 with a real usage limit (local build `21c9889`). New: a session running a command has the registry status `shell` (not `busy`) |
+| 2.1.332 (and 2.1.330 in the same environment) | Windows | [acceptance](../../docs/acceptance.md#windows-2026-11-30-before-v050): `real-switching.ps1` 13/13, `real-lanes.ps1` 8/8, `real-headless.ps1` X4 7/7 (local build `94c4dc7`), and X1 7/7 with a real usage limit (local build `21c9889`). New: a session running a command has the registry status `shell` (not `busy`); after a switch Claude Code re-initializes and the Mod could not reach the engine for about 36 s (2026-12-01) |
 
 Ingest each newly observed version here (row above, and any fact that changed).
 

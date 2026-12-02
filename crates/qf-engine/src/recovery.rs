@@ -28,22 +28,33 @@ fn no(why: impl Into<String>) -> RecoverResponse {
         why: why.into(),
         transition: None,
         available_at: None,
+        share_window_s: None,
     }
 }
 
 impl Engine {
     pub fn record_failure(&self, f: &FailureShape) {
         let inner = self.lock();
-        self.record(
-            &inner,
-            "failure.shape",
-            json!({
-                "session": f.session_id, "model": f.model, "stopReason": f.stop_reason, "answerEmpty": f.answer_empty,
-                "toolUses": f.tool_uses, "hasUsage": f.has_usage, "errorKind": f.error_kind, "fields": f.fields,
-                "rateLimits": f.rate_limits, "simulated": f.simulated
-            }),
-            true,
-        );
+        let mut data = json!({
+            "session": f.session_id, "model": f.model, "stopReason": f.stop_reason, "answerEmpty": f.answer_empty,
+            "toolUses": f.tool_uses, "hasUsage": f.has_usage, "errorKind": f.error_kind, "fields": f.fields,
+            "rateLimits": f.rate_limits, "simulated": f.simulated
+        });
+        if let Some(agent) = &f.agent_id {
+            data["agent"] = json!(qf_model::api::log_tag(agent));
+        }
+        // A failure the Mod could not bring here when it happened (the link was down, the
+        // request was cancelled meanwhile...): a fixed vocabulary, so nothing else reaches the log.
+        if let Some(why) = &f.skipped {
+            let why = qf_model::api::SKIPPED_REASONS
+                .iter()
+                .find(|r| **r == why.as_str())
+                .copied()
+                .unwrap_or("other");
+            data["skipped"] = json!(why);
+            data["failedAt"] = json!(f.failed_at);
+        }
+        self.record(&inner, "failure.shape", data, true);
     }
 
     pub fn recover(self: &Arc<Self>, r: &RecoverRequest) -> RecoverResponse {
@@ -77,8 +88,24 @@ impl Engine {
             let env = self.env_of_session(&inner, &r.session_id);
             inner.envs.get(&env).and_then(|s| s.live.clone())
         };
-        let resp = self.recover_inner(r, &key);
+        let mut resp = self.recover_inner(r, &key);
         let inner = self.lock();
+        if resp.switched {
+            // What is left of the window the engine shares this switch in, counted from when the
+            // switch was written (the switch itself took part of it), as `share` counts it.
+            // A switch not found (replaced meanwhile) gives no window: nothing is shared locally.
+            let window_ms = inner.config.tuning.concurrent_window_s as i64 * 1000;
+            let written = resp.transition.as_deref().and_then(|tid| {
+                inner.envs.values().find_map(|s| {
+                    [s.last_switch.as_ref(), s.transition.as_ref()]
+                        .into_iter()
+                        .flatten()
+                        .find(|t| t.id == tid)
+                        .and_then(|t| t.written_at)
+                })
+            });
+            resp.share_window_s = Some(share_left(window_ms, written, now_ms()));
+        }
         self.record(
             &inner,
             "recovery.decision",
@@ -143,7 +170,7 @@ impl Engine {
                 {
                     break;
                 }
-                let Some(mut ctx) = Engine::ctx(&inner, &env, r.model.as_deref()) else {
+                let Some(mut ctx) = Engine::ctx(&inner, &env, Models::one(r.model.as_deref())) else {
                     break;
                 };
                 if shared_from.is_some() {
@@ -153,7 +180,14 @@ impl Engine {
                     if sharing {
                         break;
                     }
-                    qf_policy::poll_before_recovery(&ctx)
+                    // The accounts to read are those the target is picked from: the same models.
+                    let Some(mut tctx) =
+                        Engine::ctx(&inner, &env, self.recovery_models(&inner, &env, r.model.as_deref()))
+                    else {
+                        break;
+                    };
+                    tctx.live = ctx.live;
+                    qf_policy::poll_before_recovery(&tctx)
                 } else {
                     // A failure with another known cause (sign-in, missing model) is not read as
                     // a possible usage limit.
@@ -202,7 +236,7 @@ impl Engine {
         inner.incidents.insert(key.to_string(), now);
         inner.incidents.retain(|_, t| now - *t < 6 * 3_600_000);
         if let Some(m) = &r.model {
-            inner.session_model.insert(r.session_id.clone(), m.clone());
+            Engine::note_model(&mut inner, &r.session_id, r.agent_id.as_deref(), m);
         }
         let env = self.env_of_session(&inner, &r.session_id);
         let Some(st) = inner.envs.get(&env) else {
@@ -259,6 +293,7 @@ impl Engine {
                         why: reason,
                         transition: Some(t.id),
                         available_at: None,
+                        share_window_s: None,
                     },
                     Ok(t) => no(format!("switch back not made: {}", t.detail.unwrap_or_default())),
                     Err(e) => no(format!("switch back not made: {}", e.message)),
@@ -318,7 +353,7 @@ impl Engine {
             return no("no task progress since the previous recovery; Claude's own result stands");
         }
         let model = r.model.clone();
-        let Some(ctx) = Engine::ctx(&inner, &env, model.as_deref()) else {
+        let Some(ctx) = Engine::ctx(&inner, &env, Models::one(model.as_deref())) else {
             return no("unknown environment");
         };
         let evidence = qf_policy::confirm_limit(&ctx, &pcts, r.simulated);
@@ -328,6 +363,11 @@ impl Engine {
                 evidence.detail
             ));
         }
+        // The limit is the failed request's (its model). The switch moves every session here:
+        // the target is judged for their known models too, as the switch's plan check is.
+        let Some(ctx) = Engine::ctx(&inner, &env, self.recovery_models(&inner, &env, model.as_deref())) else {
+            return no("unknown environment");
+        };
         let target = qf_policy::recovery_target(&ctx);
         drop(ctx);
         let live_label = live
@@ -339,12 +379,13 @@ impl Engine {
             RecoveryTarget::None(why) => return no(format!("usage limit confirmed ({}), but {why}", evidence.detail)),
             RecoveryTarget::Capacity(c) => {
                 let reason = format!(
-                    "{live_label} hit a usage limit ({}); {} at {:.0}% {} ({} old)",
+                    "{live_label} hit a usage limit ({}); {} at {:.0}% {} ({} old){}",
                     evidence.detail,
                     inner.config.label(&c.id),
-                    c.pct,
-                    qf_model::window_name(&c.window),
-                    qf_policy::fmt_age(c.age_s)
+                    c.shown().0,
+                    qf_model::window_name(c.shown().1),
+                    qf_policy::fmt_age(c.age_s),
+                    qf_policy::closing_note(&c, now_ms())
                 );
                 (c.id, true, reason)
             }
@@ -407,6 +448,7 @@ impl Engine {
                     why: reason,
                     transition: Some(t.id),
                     available_at: soonest_at,
+                    share_window_s: None,
                 }
             }
             Ok(t) => no(format!("switch not made: {}", t.detail.unwrap_or_default())),
@@ -472,7 +514,7 @@ impl Engine {
         t: &Transition,
         pcts: &[(String, f64)],
     ) -> RecoverResponse {
-        let Some(mut ctx) = Engine::ctx(inner, env, r.model.as_deref()) else {
+        let Some(mut ctx) = Engine::ctx(inner, env, Models::one(r.model.as_deref())) else {
             return no("unknown environment");
         };
         // The failed request ran on the switch's source account, not on the new live one.
@@ -495,6 +537,7 @@ impl Engine {
             ),
             transition: Some(t.id.clone()),
             available_at: None,
+            share_window_s: None,
         }
     }
 
@@ -534,4 +577,29 @@ fn shareable(how: SwitchHow) -> bool {
 /// within the client's request timeout.
 fn concurrent_wait(t: &Tuning) -> Duration {
     Duration::from_secs((t.lock_wait_s + 5).min(50))
+}
+
+/// What is left (s) of a share window of `window_ms` from a switch written at `written`; none
+/// when the switch is not known. A clock stepped back never gives more than the window.
+pub fn share_left(window_ms: i64, written: Option<i64>, now: i64) -> u64 {
+    written.map_or(0, |w| (window_ms - (now - w)).clamp(0, window_ms) / 1000) as u64
+}
+
+#[cfg(test)]
+mod share_tests {
+    use super::share_left;
+
+    #[test]
+    fn the_share_window_is_counted_from_the_switch() {
+        assert_eq!(share_left(30_000, Some(1_000), 1_000), 30);
+        // The switch took 8 s: 22 s are left.
+        assert_eq!(share_left(30_000, Some(1_000), 9_000), 22);
+        // Under a second left, or past the window: none.
+        assert_eq!(share_left(30_000, Some(1_000), 30_500), 0);
+        assert_eq!(share_left(30_000, Some(1_000), 90_000), 0);
+        // A clock stepped back: capped at the window.
+        assert_eq!(share_left(30_000, Some(50_000), 1_000), 30);
+        // The switch is not found: none.
+        assert_eq!(share_left(30_000, None, 1_000), 0);
+    }
 }

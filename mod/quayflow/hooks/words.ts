@@ -31,6 +31,8 @@ export function homeWords(state: string): string {
       return 'Home ready'
     case 'deferred_pin':
       return 'Home ready, return deferred (pinned)'
+    case 'deferred_closing':
+      return 'Home ready, return deferred (week closing)'
     case 'deferred_cooldown':
       return 'Home ready, return deferred (cooldown)'
     case 'away':

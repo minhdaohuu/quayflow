@@ -4,9 +4,9 @@
 // failure of the Mod's own calls leaves Claude's result standing.
 import type { EngineInterface, StreamNext, TurnStepChunk, TurnStepInput, TurnStepResult } from 'claude-code'
 
-import type { FailureShape, RecoverRequest, RecoverResponse, SessionRateLimitWire, StepReport, StepResponse } from '../types'
-import { Q, errorText, uiLog } from './context'
-import { call, dataPath, ensureLink, layout, linkReady, markUnreachable, waitReady } from './engine'
+import type { FailureShape, QuaySkipReason, RecoverRequest, RecoverResponse, SessionRateLimitWire, StepReport, StepResponse } from '../types'
+import { Q, errorText, lastRecovery, pause, queueSkipped, rememberRecovery, takeSkipped, uiLog } from './context'
+import { EngineError, call, clockNow, dataPath, ensureLink, establish, layout, markUnreachable, startable, waitReady, withTimeout } from './engine'
 import { liveAccountHash } from './identity'
 
 type StepEvent = Pick<TurnStepInput, 'turnId' | 'index' | 'model' | 'agentId'>
@@ -124,7 +124,8 @@ async function report($: EngineInterface, e: StepEvent, result: TurnStepResult, 
   await call($, 'POST', '/v1/adoption', { sessionId: Q.sessionId, account: account ?? null, transition: res.transition ?? null, startedAt }, { timeoutMs: 3_000 }).catch(() => {})
 }
 
-async function postFailure($: EngineInterface, e: StepEvent, result: TurnStepResult, limits: SessionRateLimitWire[], simulated: boolean, errorKind: string | undefined): Promise<void> {
+/** Whether the engine took it. */
+async function postFailure($: EngineInterface, e: StepEvent, result: TurnStepResult, limits: SessionRateLimitWire[], simulated: boolean, errorKind: string | undefined): Promise<boolean> {
   // Field names and counts only: no text, tool input or response content.
   const shape: FailureShape = {
     sessionId: Q.sessionId,
@@ -137,11 +138,16 @@ async function postFailure($: EngineInterface, e: StepEvent, result: TurnStepRes
     fields: Object.keys(result).sort(),
     rateLimits: limits,
     simulated,
+    agentId: e.agentId ?? null,
   }
-  await call($, 'POST', '/v1/failure', shape, { timeoutMs: 3_000 }).catch(() => {})
+  return call($, 'POST', '/v1/failure', shape, { timeoutMs: 3_000 }).then(
+    () => true,
+    () => false,
+  )
 }
 
-async function askRecover($: EngineInterface, e: StepEvent, limits: SessionRateLimitWire[], simulated: boolean, errorKind: string | undefined): Promise<RecoverResponse | undefined> {
+/** The engine's answer; `unreachable` when the request never reached it (refused, no engine). */
+async function askRecover($: EngineInterface, e: StepEvent, limits: SessionRateLimitWire[], simulated: boolean, errorKind: string | undefined): Promise<RecoverResponse | 'unreachable' | undefined> {
   const body: RecoverRequest = {
     sessionId: Q.sessionId,
     turnId: e.turnId,
@@ -156,8 +162,9 @@ async function askRecover($: EngineInterface, e: StepEvent, limits: SessionRateL
   try {
     // The engine may switch under Claude's locks (bounded per lock); still bounded here.
     return await call<RecoverResponse>($, 'POST', '/v1/recover', body, { timeoutMs: 60_000 })
-  } catch {
-    return undefined
+  } catch (err) {
+    // An HTTP error or a timeout reached the engine, which may have decided: never shared here.
+    return err instanceof EngineError && err.code === 'unreachable' ? 'unreachable' : undefined
   }
 }
 
@@ -189,6 +196,130 @@ async function firstRequestGate($: EngineInterface, signal: AbortSignal): Promis
   await Promise.race([gate, aborted(signal)])
 }
 
+/**
+ * How long after a recovery a failed request that started before it may share it without the
+ * engine (the engine's own `concurrentWindowS` default).
+ */
+export const SHARE_WINDOW_MS = 30_000
+/** How long a failed request waits for a lost engine link, trying again every `RECONNECT_PAUSE_MS`. */
+export const RECONNECT_MS = 35_000
+const RECONNECT_PAUSE_MS = 2_000
+/** Time kept to ask the engine before its share window ends (the answer itself takes a moment). */
+const ASK_MARGIN_MS = 5_000
+
+/**
+ * Brings the link back for a failed request (maybe a usage limit): `ensureLink`, as for any
+ * failed request (a start when one is due, up to 35 s). Right after a recovery in this session,
+ * Claude Code re-initializes for the new account and the engine may be out of reach for a while,
+ * so then it keeps trying, a handshake every 2 s, until `ASK_MARGIN_MS` before the engine's share
+ * window for that recovery ends (25 s after it by default), `RECONNECT_MS` or a cancellation: one
+ * attempt and give up would lose the concurrent failure's retry. Only while a start or a handshake
+ * can help (never after `quayflow stop`, without consent or with an incompatible engine).
+ */
+async function reconnect($: EngineInterface, signal: AbortSignal): Promise<boolean> {
+  const r = await lastRecovery($)
+  const recent = !!r && Date.now() - r.at <= r.windowMs
+  // The engine shares a recovery for `concurrentWindowS` after its switch, counted when it is
+  // asked: after one, stop in time to ask it within that window, else share locally
+  // (`shareLocally`). The time left is taken once and measured on the session clock.
+  const budget = r && recent ? Math.max(0, Math.min(RECONNECT_MS, r.at + r.windowMs - ASK_MARGIN_MS - Date.now())) : RECONNECT_MS
+  const until = (await clockNow($)) + budget
+  const left = async () => until - (await clockNow($))
+  await Promise.race([ensureLink($, budget).catch(() => false), aborted(signal)])
+  if (!recent) return Q.link.on
+  for (;;) {
+    if (Q.link.on) return true
+    if (signal.aborted || !startable() || (await left()) <= 0) return false
+    const wait = Math.min(RECONNECT_PAUSE_MS, await left())
+    if (wait > 0) await Promise.race([pause($, wait), aborted(signal)])
+    if (signal.aborted || (await left()) <= 0) return Q.link.on
+    // `ensureLink` makes no attempt while a start is not due and a handshake was just tried
+    // (by the watcher, say): a handshake of this request's own.
+    const ms = Math.min(await left(), 5_000)
+    await Promise.race([withTimeout($, establish($, { allowStart: false }), ms, 'reconnect').catch(() => {}), aborted(signal)])
+  }
+}
+
+/**
+ * A failed request the engine could not be asked about, retried on the switch already made
+ * for a concurrent failure: the engine's own rule (`share` in recovery.rs), kept here for when
+ * the engine is out of reach. The request started before that recovery was asked, so it ran on
+ * the account whose usage limit the engine had just confirmed, and it failed within
+ * the window the engine gave (`shareWindowS`, else `SHARE_WINDOW_MS`) of the answer, and the session
+ * still reads a window at its limit. No switch is made here, and the retry is still the only one.
+ */
+async function shareLocally($: EngineInterface, startedAt: number, errorKind: string | undefined, limits: SessionRateLimitWire[]): Promise<RecoverResponse | undefined> {
+  // Another kind of failure (a missing model, a refused login) is not a usage limit, and neither
+  // is one the session's own readings do not show at the limit (an overloaded API, a network
+  // error): the engine confirms the same way before it shares (`confirm_limit`).
+  if (errorKind || !atLimit(limits)) return undefined
+  const r = await lastRecovery($)
+  // `sentAt` was taken before the recovery was asked, and the switch is written after that: a
+  // request that started at or before it ran on the previous account. It may have failed just
+  // before that recovery was asked (both at the same limit) or after it. The window is counted
+  // now, as the engine counts it when asked.
+  if (!r || startedAt > r.sentAt || Date.now() - r.at > r.windowMs) return undefined
+  return {
+    retry: true,
+    switched: false,
+    to: r.to,
+    toLabel: r.toLabel,
+    transition: r.transition,
+    why: 'already switched for a concurrent failure, and the engine could not be reached; retrying on the new account',
+  }
+}
+
+/** Keeps a failure the engine did not hear about; it is posted once the link is back. */
+async function skip($: EngineInterface, e: StepEvent, reason: QuaySkipReason, failedAt: number, limits: SessionRateLimitWire[]): Promise<void> {
+  await queueSkipped($, { sessionId: Q.sessionId, failedAt, reason, model: e.model, agentId: e.agentId ?? null, rateLimits: limits }).catch(() => {})
+}
+
+/** Whether the session's own readings show a window at its limit. */
+function atLimit(limits: SessionRateLimitWire[]): boolean {
+  return limits.some(l => typeof l.percentUsed === 'number' && l.percentUsed >= 100)
+}
+
+/**
+ * Whether a failure may be a usage limit: the readings show one, or there are none (the engine
+ * confirms from its own reading then), and it is not another known kind (sign-in, missing model).
+ */
+function mayBeLimit(limits: SessionRateLimitWire[], errorKind: string | undefined): boolean {
+  return !errorKind && (atLimit(limits) || !limits.some(l => typeof l.percentUsed === 'number'))
+}
+
+/** A cancelled request that had failed at a usage limit (a plain cancellation is not noted). */
+async function noteAborted($: EngineInterface, e: StepEvent, failedAt: number): Promise<void> {
+  const limits = await rateLimits($)
+  if (atLimit(limits)) await skip($, e, 'aborted', failedAt, limits)
+}
+
+/** Posts the failures the engine did not hear about when they happened (link on). */
+async function flushSkipped($: EngineInterface): Promise<void> {
+  const list = await takeSkipped($).catch(() => [])
+  for (const s of list) {
+    const shape: FailureShape = {
+      sessionId: s.sessionId || Q.sessionId,
+      model: s.model,
+      stopReason: null,
+      answerEmpty: true,
+      toolUses: 0,
+      hasUsage: false,
+      fields: [],
+      rateLimits: s.rateLimits,
+      simulated: false,
+      agentId: s.agentId,
+      skipped: s.reason,
+      failedAt: s.failedAt,
+    }
+    // One the engine did not take (the link dropped again) is kept for the next time.
+    const posted = await call($, 'POST', '/v1/failure', shape, { timeoutMs: 3_000 }).then(
+      () => true,
+      () => false,
+    )
+    if (!posted) await queueSkipped($, s).catch(() => {})
+  }
+}
+
 /** The `turn.step` hook body. */
 export async function* onStep($: EngineInterface, e: TurnStepInput, next: StreamNext<'turn.step'>): AsyncGenerator<TurnStepChunk, TurnStepResult> {
   if (!e.agentId && e.model) Q.model = e.model
@@ -201,31 +332,86 @@ export async function* onStep($: EngineInterface, e: TurnStepInput, next: Stream
   // the previous account by design, so the engine must not read it as adoption evidence.
   let startedAt = Date.now()
   let result: TurnStepResult = simulated ? emptyResult(e) : yield* next(e)
-  // A cancelled request is never recovered or retried, and is not a failure to report.
-  if (next.signal.aborted) return result
+  const failedAt = Date.now()
   const failed = isFailedRequest(result, false)
-  // Waits for the engine end when the person cancels: a cancelled request is never recovered
-  // (no switch for it either), even while its hook is still waiting for the engine to start.
-  const ready = await Promise.race([linkReady($, failed).catch(() => false), aborted(next.signal).then(() => false)])
-  if (!ready || next.signal.aborted) return result
-  const limits = await rateLimits($)
-  await report($, e, result, !failed, limits, startedAt).catch(() => {})
-  // The report is often what finds an engine gone (it crashed since the last request): a
-  // failed request starts it again and waits for it, as when the link was already off;
-  // after a request that succeeded it starts in the background, for the next request.
-  if (!Q.link.on) {
-    if (failed) await Promise.race([ensureLink($, 35_000).catch(() => false), aborted(next.signal)])
-    else void ensureLink($, 30_000).catch(() => false)
+  // A cancelled request is never recovered or retried. One that failed at a usage limit (as the
+  // session sees it) before it was cancelled is noted, so the engine's log shows it.
+  if (next.signal.aborted) {
+    if (failed) await noteAborted($, e, failedAt)
+    return result
   }
-  if (!failed || !Q.link.on || next.signal.aborted) return result
+  if (!Q.link.on) {
+    if (failed) {
+      // Waits for the engine end when the person cancels: a cancelled request is never
+      // recovered (no switch for it either), even while its hook is still waiting for the engine.
+      await reconnect($, next.signal)
+    } else {
+      void ensureLink($, 30_000).catch(() => false)
+      return result
+    }
+  }
+  const limits = await rateLimits($)
+  const errorKind = failed ? errorKindOf(result) : undefined
+  if (Q.link.on && !next.signal.aborted) {
+    await report($, e, result, !failed, limits, startedAt).catch(() => {})
+    // The report is often what finds an engine gone (it crashed since the last request): a
+    // failed request starts it again and waits for it, as when the link was already off;
+    // after a request that succeeded it starts in the background, for the next request.
+    if (!Q.link.on) {
+      if (failed) await reconnect($, next.signal)
+      else void ensureLink($, 30_000).catch(() => false)
+    }
+  }
+  if (Q.link.on && (Q.skipped.length || Q.skippedChecked !== Q.sessionId)) {
+    Q.skippedChecked = Q.sessionId
+    void flushSkipped($).catch(() => {})
+  }
+  if (!failed) return result
+  if (next.signal.aborted) {
+    await noteAborted($, e, failedAt)
+    return result
+  }
 
-  const errorKind = errorKindOf(result)
-  await postFailure($, e, result, limits, simulated, errorKind)
   const key = requestKey(e)
-  if (recovered.has(key) || next.signal.aborted) return result
-  recovered.add(key)
-
-  const rec = await askRecover($, e, limits, simulated, errorKind)
+  if (recovered.has(key)) return result
+  let rec: RecoverResponse | undefined
+  if (Q.link.on) {
+    const posted = await postFailure($, e, result, limits, simulated, errorKind)
+    if (next.signal.aborted) return result
+    recovered.add(key)
+    const sentAt = Date.now()
+    const answer = await askRecover($, e, limits, simulated, errorKind)
+    rec = answer === 'unreachable' ? undefined : answer
+    // Only a switch this request's recovery made: a shared answer keeps the original switch's
+    // time, so a request that started after that switch is never taken for one before it.
+    if (rec?.retry && rec.switched && rec.to) {
+      const windowMs = (rec.shareWindowS ?? SHARE_WINDOW_MS / 1000) * 1000
+      await rememberRecovery($, { sessionId: Q.sessionId, sentAt, at: Date.now(), to: rec.to, toLabel: rec.toLabel ?? null, transition: rec.transition ?? null, windowMs })
+    }
+    // The engine was out of reach for the failure and for the recovery (Claude Code
+    // re-initializing): it heard of neither, so a switch already made is shared here, as when
+    // the link was off, and the failure is posted later. When the failure reached it, the
+    // recovery may have too (a connection lost after sending it): the engine decided, nothing
+    // is retried here.
+    if (answer === 'unreachable' && !posted) {
+      rec = await shareLocally($, startedAt, errorKind, limits)
+      // Kept for the engine only when it may be a usage limit: another failure is none of
+      // Quayflow's business.
+      if (rec || mayBeLimit(limits, errorKind)) await skip($, e, rec ? 'retried_locally' : 'link_off', failedAt, limits)
+    }
+  } else {
+    // Quayflow is off on purpose (stopped, no consent, an incompatible engine): nothing to do.
+    if (!startable()) return result
+    // The engine cannot be reached: only a switch already made for a concurrent failure is shared.
+    rec = await shareLocally($, startedAt, errorKind, limits)
+    if (rec || mayBeLimit(limits, errorKind)) await skip($, e, rec ? 'retried_locally' : 'link_off', failedAt, limits)
+    if (!rec) {
+      // Said only for a usage limit: another failure is none of Quayflow's business.
+      if (atLimit(limits)) uiLog($, "Quayflow: the request ended at a usage limit while the engine could not be reached; Claude's own result stands.")
+      return result
+    }
+    recovered.add(key)
+  }
   if (!rec) return result
   if (!rec.retry) {
     uiLog($, `Quayflow: the request ended without a response; not switching (${rec.why}). Claude's own result stands.`)
@@ -246,6 +432,10 @@ export async function* onStep($: EngineInterface, e: TurnStepInput, next: Stream
   if (next.signal.aborted) return result
   const retryFailed = isFailedRequest(result, false)
   await report($, e, result, !retryFailed, await rateLimits($), startedAt).catch(() => {})
-  if (retryFailed) await postFailure($, e, result, await rateLimits($), false, errorKindOf(result))
+  if (retryFailed) {
+    const after = await rateLimits($)
+    // A failed retry the engine could not take (still out of reach) is posted later.
+    if (!(await postFailure($, e, result, after, false, errorKindOf(result)))) await skip($, e, 'link_off', Date.now(), after)
+  }
   return result
 }

@@ -210,10 +210,13 @@ impl Engine {
                 } else {
                     cfg.tuning.live_fresh_s
                 } as i64;
+                let env_for = live_in.first().cloned().unwrap_or_else(|| default_env.clone());
+                // The fullest window for the models the decisions are judged with.
+                let models = self.env_models(&inner, &env_for);
                 let usage = inner.observations.iter().find(|o| o.account == a.id).map(|o| {
                     let fresh = !o.dated_ahead(now) && o.age_ms(now) / 1000 <= fresh_limit;
                     UsageView {
-                        binding: o.binding().cloned(),
+                        binding: o.binding_for(&models).cloned(),
                         windows: o.windows.clone(),
                         age_s: o.age_ms(now) / 1000,
                         fresh,
@@ -222,8 +225,7 @@ impl Engine {
                         weekly_per_day: qf_policy::weekly_score(o, now).filter(|_| fresh).map(|s| s * 24.0),
                     }
                 });
-                let env_for = live_in.first().cloned().unwrap_or_else(|| default_env.clone());
-                let eligibility = Engine::ctx(&inner, &env_for, None).map(|ctx| {
+                let eligibility = Engine::ctx(&inner, &env_for, models.clone()).map(|ctx| {
                     let all = qf_policy::explain_all(&ctx);
                     match all.into_iter().find(|(id, _)| id == &a.id).map(|(_, r)| r) {
                         Some(Ok(why)) => Eligibility {

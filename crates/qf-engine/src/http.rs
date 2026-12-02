@@ -313,7 +313,7 @@ pub fn route(e: &Shared, method: &str, path: &str, query: &str, body: &Value) ->
             // exempt: when every account is exhausted it names the one available soonest.
             if sug.how != SwitchHow::Recovery {
                 let inner = e.lock();
-                if let Some(ctx) = Engine::ctx(&inner, &env, None) {
+                if let Some(ctx) = Engine::ctx(&inner, &env, e.env_models(&inner, &env)) {
                     if let Err(x) = Engine::still_a_target(&ctx, &sug.to) {
                         let name = inner.config.label(&sug.to);
                         return Err(ApiErr::refused(format!(
