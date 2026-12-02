@@ -16,10 +16,15 @@
       "Bash(git status:*)",
       "Bash(git diff:*)",
       "Bash(git log:*)",
-      "Bash(git show:*)"
+      "Bash(git show:*)",
+      "Bash(git push:*)"
     ],
     "ask": [
-      "Bash(git push:*)",
+      "Bash(git push origin v*)",
+      "Bash(git push origin refs/tags/*)",
+      "Bash(git push --tags:*)",
+      "Bash(git push origin --tags:*)",
+      "Bash(git push --follow-tags:*)",
       "Bash(git tag:*)",
       "Bash(gh release:*)"
     ],

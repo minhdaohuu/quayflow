@@ -71,6 +71,7 @@ These come from bugs a full review found that tests and earlier reviews had miss
 - **Tests run the code as production does**: the engine's `tick()`, a restart, two callers at once, non-ASCII and hex output, a tampered download.
 - **Anything downloaded and executed is attested** before it runs, with a negative test.
 - **Docs name all three platforms** (Windows, Linux, macOS) and say a version, never "the next release".
+- **Pushing:** Claude may commit and push branches, `main` included, once the checks above pass; the pre-push hook runs them when enabled. A tag (`vX.Y.Z`) publishes a public release: the user pushes it.
 - **Before a release**, run the `review` skill; ship with the `release` skill. Record real-login results with the `real-test` skill; keep docs in step with the `docs-sync` skill.
 - **Keep the wiki current** with the `wiki` skill: ingest each review, real-login result, design decision and release; answer "how does X work / why" from `wiki/index.md` first; lint it before a release.
 

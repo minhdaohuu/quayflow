@@ -33,7 +33,7 @@ For every high or medium finding, read the code path yourself, or send the findi
 
 - Fix the confirmed ones that are contained, each with a test that fails without the fix (revert briefly to see it fail). Follow the folder's `CLAUDE.md`.
 - Hand the rest to the user in a table: finding, why it is held (needs a design choice, touches the real login, cannot be tested here).
-- Every user-visible fix gets a CHANGELOG line. Run all checks; push only when asked.
+- Every user-visible fix gets a CHANGELOG line. Run all checks; push once they pass (never a tag).
 
 ## 5. Improve the harness
 
