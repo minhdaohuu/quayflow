@@ -581,7 +581,7 @@ impl Engine {
     pub fn note_model(inner: &mut Inner, session_id: &str, agent_id: Option<&str>, model: &str) {
         let now = now_ms();
         let threads = inner.session_model.entry(session_id.to_string()).or_default();
-        threads.retain(|t, (_, at)| t.is_empty() || now - *at < THREAD_MODEL_KEEP_MS);
+        threads.retain(|t, (_, at)| t.is_empty() || (now - *at).abs() < THREAD_MODEL_KEEP_MS);
         threads.insert(agent_id.unwrap_or_default().to_string(), (model.to_string(), now));
     }
 
@@ -610,7 +610,7 @@ impl Engine {
                 threads
                     .into_iter()
                     .flatten()
-                    .filter(|(t, (_, at))| t.is_empty() || now - *at < THREAD_MODEL_KEEP_MS)
+                    .filter(|(t, (_, at))| t.is_empty() || (now - *at).abs() < THREAD_MODEL_KEEP_MS)
                     .map(|(_, (m, _))| Some(m.as_str())),
             );
         };

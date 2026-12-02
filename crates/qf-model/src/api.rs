@@ -436,6 +436,9 @@ pub struct RecoverResponse {
     /// (`concurrentWindowS`), so the Mod shares it within the same window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share_window_s: Option<u64>,
+    /// The failure was found not to be a usage limit (journaled as `notLimit`; not sent).
+    #[serde(skip)]
+    pub not_limit: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

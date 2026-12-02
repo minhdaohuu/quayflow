@@ -29,6 +29,18 @@ fn no(why: impl Into<String>) -> RecoverResponse {
         transition: None,
         available_at: None,
         share_window_s: None,
+        not_limit: false,
+    }
+}
+
+/// The failure is not a usage limit: journaled so (`notLimit`), and `quayflow last` does not
+/// report it as one.
+fn not_a_limit(detail: &str) -> RecoverResponse {
+    RecoverResponse {
+        not_limit: true,
+        ..no(format!(
+            "not a confirmed usage limit ({detail}); Claude's own result stands"
+        ))
     }
 }
 
@@ -109,7 +121,7 @@ impl Engine {
         self.record(
             &inner,
             "recovery.decision",
-            json!({"key": key, "session": r.session_id, "from": from, "retry": resp.retry, "switched": resp.switched, "to": resp.to, "why": resp.why, "availableAt": resp.available_at, "simulated": r.simulated, "errorKind": r.error_kind}),
+            json!({"key": key, "session": r.session_id, "from": from, "retry": resp.retry, "switched": resp.switched, "to": resp.to, "why": resp.why, "availableAt": resp.available_at, "simulated": r.simulated, "errorKind": r.error_kind, "notLimit": resp.not_limit}),
             true,
         );
         resp
@@ -294,6 +306,7 @@ impl Engine {
                         transition: Some(t.id),
                         available_at: None,
                         share_window_s: None,
+                        not_limit: false,
                     },
                     Ok(t) => no(format!("switch back not made: {}", t.detail.unwrap_or_default())),
                     Err(e) => no(format!("switch back not made: {}", e.message)),
@@ -358,10 +371,7 @@ impl Engine {
         };
         let evidence = qf_policy::confirm_limit(&ctx, &pcts, r.simulated);
         if !evidence.confirmed {
-            return no(format!(
-                "not a confirmed usage limit ({}); Claude's own result stands",
-                evidence.detail
-            ));
+            return not_a_limit(&evidence.detail);
         }
         // The limit is the failed request's (its model). The switch moves every session here:
         // the target is judged for their known models too, as the switch's plan check is.
@@ -370,6 +380,19 @@ impl Engine {
         };
         let target = qf_policy::recovery_target(&ctx);
         drop(ctx);
+        // Another session's model (even an idle one) must not cost the failed request its retry:
+        // with no account that has room for every model, one with room for the failed request's
+        // model is used, as before 0.6.0 (its plan is still checked against them all by the
+        // switch).
+        let target = match (target, model.as_deref()) {
+            (t @ RecoveryTarget::Capacity(_), _) | (t, None) => t,
+            (t, Some(m)) => {
+                match Engine::ctx(&inner, &env, Models::one(Some(m))).map(|c| qf_policy::recovery_target(&c)) {
+                    Some(c @ RecoveryTarget::Capacity(_)) => c,
+                    _ => t,
+                }
+            }
+        };
         let live_label = live
             .as_ref()
             .map(|l| inner.config.label(l))
@@ -449,6 +472,7 @@ impl Engine {
                     transition: Some(t.id),
                     available_at: soonest_at,
                     share_window_s: None,
+                    not_limit: false,
                 }
             }
             Ok(t) => no(format!("switch not made: {}", t.detail.unwrap_or_default())),
@@ -521,9 +545,28 @@ impl Engine {
         ctx.live = t.from.as_ref();
         let evidence = qf_policy::confirm_limit(&ctx, pcts, r.simulated);
         if !evidence.confirmed {
+            return not_a_limit(&evidence.detail);
+        }
+        // Retried only where the failed request can run: an account its plan serves, and not
+        // one at its own limit (a switch to the account available soonest is made without a
+        // retry, and is not shared with one either).
+        if let Err(x) = ctx.permitted(&t.to) {
             return no(format!(
-                "not a confirmed usage limit ({}); Claude's own result stands",
-                evidence.detail
+                "already switched for a concurrent failure, but {} cannot take this request: {}",
+                inner.config.label(&t.to),
+                x.explain()
+            ));
+        }
+        let hard = ctx.tuning.hard_limit_pct;
+        if let Some(w) = ctx
+            .observation(&t.to)
+            .and_then(|o| o.windows.iter().find(|w| w.pct >= hard && ctx.models.applies(w)))
+        {
+            return no(format!(
+                "already switched for a concurrent failure to {}, which is at its limit too ({} {:.0}%); Claude's own wait continues",
+                inner.config.label(&t.to),
+                qf_model::window_name(&w.key),
+                w.pct
             ));
         }
         RecoverResponse {
@@ -538,6 +581,7 @@ impl Engine {
             transition: Some(t.id.clone()),
             available_at: None,
             share_window_s: None,
+            not_limit: false,
         }
     }
 

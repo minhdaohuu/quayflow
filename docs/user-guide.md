@@ -1,6 +1,6 @@
 # Quayflow user guide
 
-Quayflow v0.5.1. This guide covers installing, setting up accounts and groups, how switching behaves in interactive sessions and headless `claude -p` jobs, lanes, and how to remove Quayflow. Quayflow runs on Windows x64, Linux x86_64 and, from v0.1.6, macOS (Apple silicon and Intel). Paths below are the Windows ones; [Linux](#linux) and [macOS](#macos) list what differs there.
+Quayflow v0.6.0. This guide covers installing, setting up accounts and groups, how switching behaves in interactive sessions and headless `claude -p` jobs, lanes, and how to remove Quayflow. Quayflow runs on Windows x64, Linux x86_64 and, from v0.1.6, macOS (Apple silicon and Intel). Paths below are the Windows ones; [Linux](#linux) and [macOS](#macos) list what differs there.
 
 Linux is not fully tested. Recovery from a real usage limit, Open New Session, an install or update from a published release, and distributions other than Ubuntu 24.04 have not been run there. macOS is not fully tested either; on an Apple silicon Mac, switching, lanes and recovery from a simulated limit passed with real accounts, while recovery from a real limit, Open New Session, Intel Macs and an install from a published release have not been run. See [acceptance results](acceptance.md).
 
@@ -274,9 +274,9 @@ quayflow last --session <session_id> --json
 }
 ```
 
-- `outcome`: `recovered` (switched and retried; the run answered), `all_exhausted` (switched to the account available soonest, no retry), `not_recovered` (a confirmed limit without a recovery: Suggest or Manual mode, a group conflict, a pause, the engine being busy or out of reach, or a retry that failed too; `why` says which), or `no_limit` (nothing recorded for the session).
+- `outcome`: `recovered` (switched and retried; the run answered), `all_exhausted` (switched to the account available soonest, no retry), `not_recovered` (a confirmed limit without a recovery: Suggest or Manual mode, a group conflict, a pause, the engine being busy or out of reach, or a retry that failed too; `why` says which), or `no_limit` (nothing recorded for the session, or the failure was not a usage limit, such as an overloaded API or a network error; `why` says which). A cancelled request is not reported.
 - `availableAt`: the earliest time worth running again, when the account now live frees up. It can be earlier than the reset in Claude's message.
-- Exit code 0 when the session is found, 3 when nothing is recorded for it. It reads the engine's journal, so it also works while the engine is stopped. Account names appear only in this local output; logs keep ids.
+- Exit code 0 when the session is found, 3 when nothing is recorded for it (or no usage limit), 1 when the journal cannot be read. It reads the engine's journal, so it also works while the engine is stopped. Account names appear only in this local output; logs keep ids.
 
 **Your interactive sessions move too.** A switch changes the login of the whole environment, so a recovery made for a job also moves Claude windows open in the same environment, at their next request (a request in progress finishes on its account). The strictest mode among all running sessions applies: an interactive session in a Suggest group keeps a job in that environment from recovering while it runs.
 

@@ -414,7 +414,9 @@ export async function* onStep($: EngineInterface, e: TurnStepInput, next: Stream
   }
   if (!rec) return result
   if (!rec.retry) {
-    uiLog($, `Quayflow: the request ended without a response; not switching (${rec.why}). Claude's own result stands.`)
+    uiLog($, rec.switched
+      ? `Quayflow: switched to "${rec.toLabel ?? rec.to ?? '?'}" without a retry (${rec.why}). Claude's own result stands.`
+      : `Quayflow: the request ended without a response; not switching (${rec.why}). Claude's own result stands.`)
     return result
   }
   if (next.signal.aborted) return result

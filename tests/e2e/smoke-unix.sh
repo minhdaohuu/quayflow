@@ -50,7 +50,7 @@ OUT=$("$Q" start 2>&1)
 check "$(printf '%s' "$OUT" | grep -q '"state":"started"'; echo $?)" 'engine starts' "$OUT"
 check "$([ "$(mode "$ROOT/engine.json")" = 600 ]; echo $?)" 'engine.json (API token) is owner-only' "$(mode "$ROOT/engine.json")"
 PID=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$ROOT/engine.json")
-check "$([ "$(ps -o pgid= -p "$PID" | tr -d ' ')" = "$PID" ]; echo $?)" 'engine runs in its own process group'
+check "$([ -n "$PID" ] && [ "$(ps -o pgid= -p "$PID" | tr -d ' ')" = "$PID" ]; echo $?)" 'engine runs in its own process group'
 OUT=$("$Q" start 2>&1)
 check "$(printf '%s' "$OUT" | grep -q '"state":"running"'; echo $?)" 'a second start finds it running'
 OUT=$("$Q" status 2>&1)
@@ -85,7 +85,9 @@ OUT=$(env -u QUAYFLOW_OFFLINE PATH="$W/fakebin:$PATH" "$Q" update --version v9.9
 check "$([ $CODE != 0 ] && printf '%s' "$OUT" | grep -q 'REFUSED: attestation verification failed for install.sh'; echo $?)" 'update refuses an installer whose attestation does not verify' "$OUT"
 check "$([ ! -e "$W/PWNED" ]; echo $?)" 'the tampered installer never ran'
 
-OUT=$("$Q" stop 2>&1); sleep 1
+OUT=$("$Q" stop 2>&1)
+# The engine ends its tick and joins its workers first: wait up to 10 s, not a fixed second.
+i=0; while kill -0 "$NEW" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
 check "$(! kill -0 "$NEW" 2>/dev/null; echo $?)" 'quayflow stop ends the engine' "$OUT"
 OUT=$("$Q" start --if-consented 2>&1)
 check "$(printf '%s' "$OUT" | grep -q 'stopped_by_user'; echo $?)" 'after stop, start --if-consented respects it' "$OUT"

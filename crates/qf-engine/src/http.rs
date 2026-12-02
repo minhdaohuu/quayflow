@@ -309,6 +309,16 @@ pub fn route(e: &Shared, method: &str, path: &str, query: &str, body: &Value) ->
                     "the suggestion changed since it was shown; review the current one (/quay accept again)",
                 ));
             }
+            // Made for the account live then: after another switch it no longer applies.
+            {
+                let inner = e.lock();
+                let live = inner.envs.get(&env).and_then(|s| s.live.clone());
+                if sug.from.is_some() && sug.from != live {
+                    return Err(ApiErr::refused(
+                        "the live account changed since this suggestion was made; nothing was switched",
+                    ));
+                }
+            }
             // Still a target now (fresh, below the limit, permitted). A recovery suggestion is
             // exempt: when every account is exhausted it names the one available soonest.
             if sug.how != SwitchHow::Recovery {

@@ -26,7 +26,7 @@ describe('handshake and engine start', () => {
     expect(r.stopReason).toBeNull()
     expect(requests).toBe(1)
     expect(w.routes()).toEqual(['/v1/hello'])
-    expect(w.bodies('/v1/hello')[0]).toEqual({ protocol: 1, modVersion: '0.5.1', sessionId: 'S1', headless: true, claudeVersion: '2.1.316' })
+    expect(w.bodies('/v1/hello')[0]).toEqual({ protocol: 1, modVersion: '0.6.0', sessionId: 'S1', headless: true, claudeVersion: '2.1.316' })
   })
 
   test('nothing listening: the engine is started at once, without retrying the handshake for seconds', async ($, on) => {
@@ -827,6 +827,19 @@ describe('a failure while the engine is out of reach right after a switch', () =
     await step($, { ...STEP, turnId: 'turn-o' })
     await w.clock.settle()
     expect(w.bodies('/v1/failure').filter(b => b.skipped).map(b => b.skipped)).toEqual(['link_off'])
+  })
+
+  test('a switch made without a retry is told as a switch, not as "not switching"', async ($, on) => {
+    const why = 'every approved account is at its limit; personal is available soonest'
+    const w = world(on, { routes: { '/v1/recover': { retry: false, switched: true, to: 'b', toLabel: 'personal', why } } })
+    on('turn.step', async function* (_$, e) {
+      return failed(e)
+    })
+    await start($, w, true)
+    await step($, MAIN)
+    const logs = w.ui.filter(u => u.kind === 'ui.log').map(u => u.text ?? '')
+    expect(logs.filter(l => l.includes('switched to "personal" without a retry'))).toHaveLength(1)
+    expect(logs.filter(l => l.includes('not switching'))).toHaveLength(0)
   })
 
   test('a failure below the limit while the engine is out of reach is not kept for it', async ($, on) => {

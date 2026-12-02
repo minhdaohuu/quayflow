@@ -249,13 +249,16 @@ fn by_pct(a: &&Window, b: &&Window) -> std::cmp::Ordering {
 }
 
 /// The fullest weekly window that applies to the model, when it resets within [`CLOSING_HOURS`]
-/// (a known, future reset). Its unused allowance is lost at that reset.
+/// (a known, future reset). Its unused allowance is lost at that reset. Of two equally full,
+/// the one that resets first (a reset unknown last).
 pub fn closing_week<'o>(o: &'o Observation, models: &Models, now: i64) -> Option<&'o Window> {
     let w = o
         .windows
         .iter()
         .filter(|w| is_weekly(w) && models.applies(w))
-        .max_by(by_pct)?;
+        .max_by(|a, b| {
+            by_pct(a, b).then_with(|| b.resets_at.unwrap_or(i64::MAX).cmp(&a.resets_at.unwrap_or(i64::MAX)))
+        })?;
     let reset = w.resets_at.filter(|r| *r > now)?;
     ((reset - now) as f64 <= CLOSING_HOURS * 3_600_000.0).then_some(w)
 }
@@ -434,7 +437,8 @@ pub fn explain_all(ctx: &Ctx) -> Vec<(AccountId, Result<String, Exclusion>)> {
                         window: w.key.clone(),
                     });
                 }
-                if let Err((pct, window, needed)) = headroom(o, &ctx.models, ctx.now, hard, threshold - margin) {
+                let gate = (threshold - margin).min(threshold.min(hard) - 0.0001);
+                if let Err((pct, window, needed)) = headroom(o, &ctx.models, ctx.now, hard, gate) {
                     return Err(Exclusion::NoHeadroom { pct, window, needed });
                 }
                 let week = weekly_score(o, ctx.now)
@@ -885,7 +889,10 @@ pub fn recovery_target(ctx: &Ctx) -> RecoveryTarget {
     // Accounts with room to gain are picked as a proactive switch picks (weekly score), so a
     // balancing switch does not move again right after a recovery. Otherwise any room below
     // the hard limit, the most first.
-    let max_room = effective_threshold(&ctx.governing) - effective_margin(&ctx.governing);
+    // Below the trigger too (margin 0): an account exactly at the threshold would be moved
+    // away again at the next cooldown.
+    let threshold = effective_threshold(&ctx.governing);
+    let max_room = (threshold - effective_margin(&ctx.governing)).min(threshold.min(hard) - 0.0001);
     let picks = rank_by_score(candidates(ctx, max_room));
     if let Some(c) = picks
         .into_iter()

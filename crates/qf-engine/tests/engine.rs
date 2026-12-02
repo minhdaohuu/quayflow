@@ -524,6 +524,24 @@ fn recovery_refuses_unconfirmed_limits_and_suggest_mode_only_records() {
     assert!(!r.switched && r.why.contains("Suggest"));
     assert_eq!(live(&w.env).as_deref(), Some("uuid-org"));
     assert!(e.state_view(None, None).envs[0].suggestion.is_some());
+    // The journal tells the two apart: `quayflow last` reports only the confirmed one.
+    let journal = qf_engine::journal::Journal::new(w.dd.journal()).read_all();
+    let decisions: Vec<bool> = journal
+        .iter()
+        .filter(|v| v["event"] == "recovery.decision")
+        .map(|v| v["notLimit"] == true)
+        .collect();
+    assert_eq!(decisions, vec![true, false]);
+    // The live account changes before the suggestion is accepted: it was made for the old
+    // one, so accepting it switches nothing.
+    {
+        let mut inner = e.lock();
+        let st = inner.envs.get_mut(&EnvId::default_env()).unwrap();
+        st.suggestion.as_mut().unwrap().from = Some(id("uuid-elsewhere"));
+    }
+    let err = qf_engine::http::route(&e, "POST", "/v1/accept", "", &json!({})).unwrap_err();
+    assert!(err.message.contains("live account changed"), "{}", err.message);
+    assert_eq!(live(&w.env).as_deref(), Some("uuid-org"));
 }
 
 #[test]
@@ -541,6 +559,55 @@ fn all_exhausted_switches_to_soonest_without_retry() {
     });
     assert!(r.switched && !r.retry, "{}", r.why);
     assert!(r.why.contains("soonest"));
+    assert_eq!(live(&w.env).as_deref(), Some("uuid-personal"));
+    // A concurrent failure is not retried on that account either: it is at its limit too.
+    let c = e.recover(&RecoverRequest {
+        session_id: SID.into(),
+        index: Some(2),
+        agent_id: Some("sub".into()),
+        simulated: true,
+        ..Default::default()
+    });
+    assert!(!c.retry && !c.switched, "{}", c.why);
+    assert!(c.why.contains("at its limit too"), "{}", c.why);
+}
+
+#[test]
+fn another_sessions_model_does_not_cost_a_recovery_its_retry() {
+    let w = world();
+    let e = engine_with_accounts(&w);
+    set_mode(&e, "automatic");
+    let h = 3_600_000;
+    // The main thread ran Opus earlier; a subagent on Sonnet hits the five-hour limit.
+    Engine::note_model(&mut e.lock(), SID, None, "claude-opus-5-5");
+    set_windows(
+        &e,
+        "uuid-org",
+        &[("5h", 100.0, Some(5 * h)), ("7d", 30.0, Some(100 * h))],
+    );
+    // personal has room for Sonnet; its Opus week is used up (it resets in an hour).
+    set_windows(
+        &e,
+        "uuid-personal",
+        &[
+            ("5h", 10.0, Some(4 * h)),
+            ("7d", 20.0, Some(100 * h)),
+            ("7d:Opus", 100.0, Some(h)),
+        ],
+    );
+    let r = e.recover(&RecoverRequest {
+        session_id: SID.into(),
+        index: Some(1),
+        agent_id: Some("sub".into()),
+        model: Some("claude-sonnet-5-5".into()),
+        rate_limits: vec![SessionRateLimit {
+            kind: Some("five_hour".into()),
+            percent_used: Some(100.0),
+            resets_at: None,
+        }],
+        ..Default::default()
+    });
+    assert!(r.switched && r.retry, "{}", r.why);
     assert_eq!(live(&w.env).as_deref(), Some("uuid-personal"));
 }
 

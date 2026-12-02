@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-02
+
+A week about to close is used up instead of lost; each usage window is judged on its own; a per-model weekly limit counts only for the sessions that use that model; a request that fails right after a switch is retried on the new account; `quayflow last` and recovery fixes from the review before this release.
+
 ### Changed
 - A week about to close is used up instead of lost. When an account's 7-day window resets within 24 hours, Quayflow now switches to it while at least 3% of that week is left (up to 97%), provided its 5-hour window has room, and stays on it until that week reaches 99% or resets. Before, any account above 75% of its fullest window was skipped (with the defaults), so an account with 13% of its week left and a reset in 5 hours stayed unused and that 13% was lost. A weekly-balance move to such an account no longer waits for the environment to be idle, since busy sessions would wait past the reset. Return home waits while the live account's week is about to close.
 - Switches, weekly balancing and recovery now judge each usage window on its own: a target needs room in its 5-hour window and in its weekly windows, and accounts are ranked by their fullest window other than a week about to close. Before, recovery ranked by the fullest window of any kind, and could pick an account at 83% of its 5 hours over one at 0% of its 5 hours and 87% of a week that was about to reset. `quayflow status` and "Why this account?" say when an account's week closes and how much of it is left.
@@ -12,6 +16,12 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 - A request that failed at a usage limit right after Quayflow had switched for another one (a teammate or subagent of the same session hit the limit first) is now retried on the new account. Claude Code re-initializes for a new account after a switch, and for up to about 30 seconds the Mod could not reach the engine; the main thread's failure was then left to Claude Code, which waited for the old account's reset ("set to continue automatically at ..."). The Mod now keeps trying to reach the engine for up to 25 seconds after such a recovery, and when it still cannot, it retries the request once on the account already switched to, as the engine does for concurrent failures. A request that started after the switch, a cancelled one, or one the session's own readings do not show at a usage limit (an overloaded API, a network error) is never retried.
 - Every failed request is now in the engine log (`step.failed`), and a failure the Mod could not report as it happened is posted once the engine is reachable again, with the reason (`skipped` in `failure.shape`). Before, such a failure left no trace.
+- When every approved account was at its limit, Quayflow switched to the one available soonest without a retry, but a second request that failed within 30 seconds was retried on that same exhausted account. It is no longer retried there, and a concurrent failure is not retried on an account whose plan cannot serve its model.
+- A recovery no longer picks an account exactly at the threshold when the margin is 0, which was moved away from again 5 minutes later. "Why this account?" uses the same limit.
+- Accepting a kept recovery suggestion after the live account changed (for example after `quayflow use`) no longer switches: the suggestion was made for the account that was live then.
+- When a recovery switches to the account available soonest without a retry, the transcript now says so, instead of "not switching".
+- `quayflow last` no longer reports a failure that was not a usage limit (an overloaded API, a network error) as one, with a wait until a reset: it says "no limit", and a session already recovered stays recovered. A cancelled request is not reported as a failure. A journal line torn by a crash no longer makes it say "nothing recorded", and an unreadable journal is an error (exit 1).
+- `quayflow update --help` (and `-h`, and `--help` after any command) shows the help and does nothing else; before, `update --help` and `update v0.5.1` ran a full update to the latest release. A command that takes no argument (`update`, `start`, `stop`, `status`, ...) refuses a stray word.
 
 ## [0.5.1] - 2026-11-30
 
@@ -249,7 +259,8 @@ First release: a private pilot for Windows 10/11 x64 (Quayflow targets every pla
 - Release assets are not attested while the repository is private; install with `-SkipAttestation`.
 - An idle account's access token expires, so it is not observed until it is used again (see `docs/known-limits.md`).
 
-[Unreleased]: https://github.com/minhdaohuu/quayflow/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/minhdaohuu/quayflow/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/minhdaohuu/quayflow/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/minhdaohuu/quayflow/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/minhdaohuu/quayflow/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/minhdaohuu/quayflow/compare/v0.3.0...v0.4.0

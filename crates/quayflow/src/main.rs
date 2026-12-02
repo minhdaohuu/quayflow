@@ -284,12 +284,40 @@ fn run(a: &Args, dd: &DataDir) -> i32 {
         None if a.has("version") => "version",
         None => "help",
     };
+    // Help asked for anywhere (`quayflow update --help`) shows help and does nothing else.
+    if a.has("help") || a.pos.iter().skip(1).any(|p| matches!(p.as_str(), "-h" | "/?")) {
+        outln!("{HELP}");
+        return 0;
+    }
     if !matches!(cmd, "help" | "-h" | "/?" | "version" | "-V") {
         if let Some(e) = a.errors.first() {
             return fail(e);
         }
         if let Some((f, _)) = a.flags.iter().find(|(f, _)| !known_flag(f)) {
             return fail(format!("unknown option --{f} (quayflow help lists the options)"));
+        }
+        // A command that takes no words never runs with one it would ignore
+        // (`quayflow update v0.5.1` is not `--version v0.5.1`).
+        let no_words = [
+            "start",
+            "stop",
+            "pause",
+            "resume",
+            "status",
+            "onboard",
+            "accept",
+            "unpin",
+            "update",
+            "uninstall",
+            "serve",
+            "report",
+        ];
+        if no_words.contains(&cmd) {
+            if let Some(extra) = a.pos.get(1) {
+                return fail(format!(
+                    "quayflow {cmd} takes no argument '{extra}' (quayflow help lists the options)"
+                ));
+            }
         }
     }
     match cmd {
@@ -768,11 +796,12 @@ fn last_cmd(dd: &DataDir, a: &Args) -> i32 {
     let Some(session) = a.val("session").or_else(|| a.p(1).map(str::to_string)) else {
         return fail("usage: quayflow last --session ID (the session_id in Claude's JSON output)");
     };
-    let events: Vec<Value> = std::fs::read_to_string(dd.journal())
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect();
+    // Line by line, as the engine reads it: a torn line loses only itself, and an unreadable
+    // journal is an error, never "nothing recorded".
+    let events: Vec<Value> = match qf_engine::journal::Journal::new(dd.journal()).try_read_all() {
+        Ok(v) => v,
+        Err(e) => return fail(format!("cannot read the journal {}: {e}", dd.journal().display())),
+    };
     let labels = std::fs::read_to_string(dd.config())
         .ok()
         .and_then(|t| serde_json::from_str::<qf_model::Config>(t.trim_start_matches('\u{feff}')).ok())

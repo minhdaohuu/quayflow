@@ -19,6 +19,7 @@ jobs:
   rust:
     name: Rust (fmt, clippy, test)
     runs-on: windows-latest
+    timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_TERM_COLOR: always
@@ -70,6 +71,7 @@ jobs:
   docs:
     name: Docs and CHANGELOG
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -101,6 +103,7 @@ jobs:
   linux:
     name: Linux (clippy, test, smoke, installer, Mod)
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_TERM_COLOR: always
@@ -151,6 +154,7 @@ jobs:
   macos:
     name: macOS (clippy, test, smoke, installer, Mod)
     runs-on: macos-15
+    timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_TERM_COLOR: always
@@ -199,6 +203,7 @@ jobs:
   mod:
     name: Mod (marketplace, type check, validate, tests)
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -245,6 +250,7 @@ jobs:
   powershell:
     name: PowerShell (analyzer, shell hook, installer sandbox)
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

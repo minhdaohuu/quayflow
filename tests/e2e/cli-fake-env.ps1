@@ -45,6 +45,10 @@ try {
     $null = $cargoToml -match '(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"'
     $o = Qf --version; Check '--version' ($o -match ('^quayflow ' + [regex]::Escape($Matches[1]) + ' ')) $o
     $o = Qf -h; Check '-h prints help' ($o -match 'Usage: quayflow') ''
+$o = Qf update --help; Check 'update --help prints help and updates nothing' ($script:code -eq 0 -and $o -match 'Usage: quayflow' -and $o -notmatch 'REFUSED|installer') $o
+$o = Qf update -h; Check 'update -h prints help' ($script:code -eq 0 -and $o -match 'Usage: quayflow') $o
+$o = Qf update v0.5.1; Check 'update with a stray word is refused (not --version)' ($script:code -ne 0 -and $o -match "takes no argument 'v0.5.1'") $o
+$o = Qf start now; Check 'start with a stray word is refused' ($script:code -ne 0 -and $o -match 'takes no argument') $o
     $o = Qf consent bogus on; Check 'consent unknown key refused' ($script:code -ne 0) "$($script:code) $o"
     $o = Qf consent terms maybe; Check 'consent bad value refused' ($script:code -ne 0) "$($script:code) $o"
     $o = Qf start --if-consented; Check 'start --if-consented without consent does not start' ($o -match 'not_consented|consent') $o

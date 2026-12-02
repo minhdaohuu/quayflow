@@ -242,17 +242,78 @@ fn fresh_room(ctx: &Ctx, id: &AccountId) -> Result<(), String> {
     }
 }
 
-/// How full an account is for switching ([`lead_level`]), from a fresh reading; else unknown.
-fn lead(ctx: &Ctx, id: &AccountId) -> Option<f64> {
-    let (o, _) = ctx.fresh_binding(id).ok()?;
-    Some(lead_level(o, &ctx.models, ctx.now, ctx.tuning.hard_limit_pct).0)
+// The rules below are computed from the windows themselves, as the docs state them, and never
+// through the policy's own helpers (`closing_week`, `lead_level`, `headroom`): a rule that calls
+// the code it checks passes whatever that code does.
+
+/// The windows of `o` that limit the running models.
+fn applicable<'o>(ctx: &Ctx, o: &'o Observation) -> Vec<&'o Window> {
+    o.windows.iter().filter(|w| ctx.models.applies(w)).collect()
 }
 
-/// Room for a switch under `max` in every window (a closing week may be fuller), from a fresh reading.
+/// The closing week, as documented: the fullest applicable weekly window ("7d", "7d:<model>"),
+/// of two equally full the one resetting first, when its known reset is after now and at most
+/// 24 hours away.
+fn closing<'o>(ctx: &Ctx, o: &'o Observation) -> Option<&'o Window> {
+    let mut weekly: Vec<&Window> = applicable(ctx, o)
+        .into_iter()
+        .filter(|w| w.key == "7d" || w.key.starts_with("7d:"))
+        .collect();
+    weekly.sort_by(|a, b| {
+        b.pct
+            .partial_cmp(&a.pct)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.resets_at.unwrap_or(i64::MAX).cmp(&b.resets_at.unwrap_or(i64::MAX)))
+    });
+    let w = *weekly.first()?;
+    let r = w.resets_at?;
+    (r > ctx.now && r - ctx.now <= 24 * 60 * MIN).then_some(w)
+}
+
+/// How full an account is for switching, from a fresh reading: its fullest applicable window,
+/// where a closing week below the hard limit does not count (0 when nothing else is left).
+fn lead(ctx: &Ctx, id: &AccountId) -> Option<f64> {
+    let (o, _) = ctx.fresh_binding(id).ok()?;
+    let hard = ctx.tuning.hard_limit_pct;
+    let skip = closing(ctx, o).filter(|c| c.pct < hard);
+    Some(
+        applicable(ctx, o)
+            .into_iter()
+            .filter(|w| !skip.is_some_and(|c| std::ptr::eq(c, *w)))
+            .map(|w| w.pct)
+            .fold(0.0, f64::max),
+    )
+}
+
+/// Room for a switch under `max` (never at or above the hard limit) in every applicable window,
+/// from a fresh reading; a closing week may be fuller while 3% of it is left.
 fn has_headroom(ctx: &Ctx, id: &AccountId, max: f64) -> bool {
-    ctx.fresh_binding(id).is_ok_and(|(o, w)| {
-        w.pct < ctx.tuning.hard_limit_pct && headroom(o, &ctx.models, ctx.now, ctx.tuning.hard_limit_pct, max).is_ok()
+    let hard = ctx.tuning.hard_limit_pct;
+    let Ok((o, _)) = ctx.fresh_binding(id) else {
+        return false;
+    };
+    let cap = max.min(hard - 0.0001);
+    let week = closing(ctx, o);
+    applicable(ctx, o).into_iter().all(|w| {
+        let limit = if week.is_some_and(|c| std::ptr::eq(c, w)) {
+            (97.0f64).min(hard - 0.0001).max(cap)
+        } else {
+            cap
+        };
+        w.pct <= limit
     })
+}
+
+/// Every applicable window of a target is below the hard limit (a fresh reading).
+fn below_hard(ctx: &Ctx, id: &AccountId) -> Result<(), String> {
+    let (o, _) = ctx.fresh_binding(id).map_err(|e| e.explain())?;
+    match applicable(ctx, o)
+        .into_iter()
+        .find(|w| w.pct >= ctx.tuning.hard_limit_pct)
+    {
+        Some(w) => Err(format!("{} at {:.0}%, at or above the hard limit", w.key, w.pct)),
+        None => Ok(()),
+    }
 }
 
 fn check(seed: u64) -> Result<(), String> {
@@ -269,6 +330,7 @@ fn check(seed: u64) -> Result<(), String> {
     if let Proactive::Switch { to, .. } = proactive(&ctx) {
         allowed(&ctx, &to).map_err(|e| format!("proactive: {e}"))?;
         fresh_room(&ctx, &to).map_err(|e| format!("proactive: {e}"))?;
+        below_hard(&ctx, &to).map_err(|e| format!("proactive target: {e}"))?;
         if ctx.live.is_none_or(|l| ctx.fresh_binding(l).is_err()) {
             return Err("proactive switch decided on unknown live usage".into());
         }
@@ -304,6 +366,14 @@ fn check(seed: u64) -> Result<(), String> {
         if let Some(lw) = lead(&ctx, live) {
             let trigger = effective_threshold(&ctx.governing).min(ctx.tuning.hard_limit_pct);
             let decision = proactive(&ctx);
+            // A live window at or above the hard limit is never "below", whatever weeks close.
+            if let Ok((o, _)) = ctx.fresh_binding(live) {
+                if let Some(w) = applicable(&ctx, o).into_iter().find(|w| w.pct >= hard) {
+                    if matches!(&decision, Proactive::None(why) if why.contains(", below ")) {
+                        return Err(format!("live {} at {:.0}% called below: {decision:?}", w.key, w.pct));
+                    }
+                }
+            }
             match &decision {
                 Proactive::None(why) if why.contains(", below ") && lw >= trigger => {
                     return Err(format!("live at {lw:.0}% >= {trigger:.0}% called below: {why}"));
@@ -372,8 +442,12 @@ fn check(seed: u64) -> Result<(), String> {
         RecoveryTarget::Capacity(c) => {
             allowed(&ctx, &c.id).map_err(|e| format!("recovery: {e}"))?;
             fresh_room(&ctx, &c.id).map_err(|e| format!("recovery: {e}"))?;
-            // An account with room to gain, when one exists, as a proactive switch would pick.
-            let max = effective_threshold(&ctx.governing) - effective_margin(&ctx.governing);
+            below_hard(&ctx, &c.id).map_err(|e| format!("recovery target: {e}"))?;
+            // An account with room to gain, when one exists, as a proactive switch would pick:
+            // below the trigger, so it is not moved away again at the next cooldown.
+            let threshold = effective_threshold(&ctx.governing);
+            let trigger = threshold.min(hard);
+            let max = (threshold - effective_margin(&ctx.governing)).min(trigger - 0.0001);
             let gain = |id: &AccountId| has_headroom(&ctx, id, max);
             let any_gain = ctx.governing[0]
                 .accounts
@@ -381,6 +455,11 @@ fn check(seed: u64) -> Result<(), String> {
                 .any(|id| allowed(&ctx, id).is_ok() && gain(id));
             if any_gain && !gain(&c.id) {
                 return Err("recovery chose an account without room to gain over one with it".into());
+            }
+            if any_gain && lead(&ctx, &c.id).is_some_and(|l| l >= trigger) {
+                return Err(format!(
+                    "recovery chose an account at or above the trigger {trigger:.0}%"
+                ));
             }
         }
         RecoveryTarget::Soonest { id, available_at } => {
@@ -448,6 +527,15 @@ fn check(seed: u64) -> Result<(), String> {
         (None, None) => {}
         (None, Some(live)) if !unknown(live) => {}
         (got, live) => return Err(format!("live_usage_unknown {got:?} for live {live:?}")),
+    }
+
+    // The closing week is the documented one, on every reading.
+    for o in &w.obs {
+        let mine = closing(&ctx, o).map(|c| (c.key.clone(), c.pct));
+        let theirs = closing_week(o, &ctx.models, ctx.now).map(|c| (c.key.clone(), c.pct));
+        if mine.as_ref().map(|m| m.1) != theirs.as_ref().map(|t| t.1) {
+            return Err(format!("closing week {theirs:?}, documented {mine:?}"));
+        }
     }
 
     for (id, r) in explain_all(&ctx) {

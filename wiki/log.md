@@ -92,3 +92,14 @@ Decision record [2026-12-01](raw/decisions/2026-12-01-model-aware-decisions.md):
 weekly window; it now uses the running sessions' models (`Models`, `Engine::env_models`, each thread's latest;
 `Engine::recovery_models` for a recovery's target). Two review rounds on the same day. Pages: concepts/switching,
 components/policy (30,000 generated situations with model sets).
+
+## [2026-12-02] ingest | review before 0.6.0
+Review [2026-12-02](raw/reviews/2026-12-02-pre-0.6.0.md): six reviewers; ten fixes (recovery with an idle sibling's
+model, no shared retry after a switch to the soonest account, recovery gate below the trigger, accept after the
+live account changed, `quayflow last` and not-a-limit failures, `--help` on commands, closing-week ties), the rest
+held. `invariants.rs` no longer calls the functions it checks. Pages: lessons/test-gaps.
+
+## [2026-12-02] ingest | release 0.6.0
+CHANGELOG [0.6.0]: closing weeks, windows judged one by one, model-aware decisions, the post-switch local retry,
+and the fixes of the [review before 0.6.0](raw/reviews/2026-12-02-pre-0.6.0.md). Lint: `check-docs.py` clean (index,
+links, versions). Not yet tested with a real weekly limit or a real post-switch failure (docs/known-limits.md).

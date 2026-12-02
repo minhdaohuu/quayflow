@@ -65,20 +65,58 @@ pub fn summarize(events: &[Value], labels: &HashMap<String, String>, session: &s
     // When a failure happened: a failure posted late carries its own time (`failedAt`).
     let failed = |e: &Value| e.get("failedAt").and_then(Value::as_i64).unwrap_or_else(|| ts(e));
     let event = |e: &Value, n: &str| e.get("event").and_then(Value::as_str) == Some(n);
-    let decision = mine.iter().rev().find(|e| event(e, "recovery.decision")).copied();
+    let skipped = |e: &Value| e.get("skipped").and_then(Value::as_str).map(str::to_string);
+    // A decision that found the failure was not a usage limit (an overloaded API, a network
+    // error) is not one to report, and neither is the failure it was made for.
+    let not_limit = |e: &Value| e.get("notLimit").and_then(Value::as_bool) == Some(true);
+    let all_shapes: Vec<&Value> = mine.iter().filter(|e| event(e, "failure.shape")).copied().collect();
+    let made_for = |d: &Value| {
+        all_shapes
+            .iter()
+            .filter(|e| failed(e) <= ts(d))
+            .max_by_key(|e| failed(e))
+            .copied()
+    };
+    let judged: Vec<&Value> = mine
+        .iter()
+        .filter(|e| event(e, "recovery.decision") && not_limit(e))
+        .filter_map(|d| made_for(d))
+        .collect();
+    // A request the person cancelled is not a failure they met (`aborted`).
+    let shapes: Vec<&Value> = all_shapes
+        .iter()
+        .filter(|e| !judged.iter().any(|j| std::ptr::eq(*j, **e)) && skipped(e).as_deref() != Some("aborted"))
+        .copied()
+        .collect();
+    let decision = mine
+        .iter()
+        .rev()
+        .find(|e| event(e, "recovery.decision") && !not_limit(e))
+        .copied();
     let at = decision.map(ts);
     // The failure the decision was made for: the latest that failed before it (a failure posted
     // late sits after the decision in the journal). Ties go to the later record.
-    let shape = mine
+    let shape = shapes
         .iter()
-        .filter(|e| event(e, "failure.shape") && at.is_none_or(|t| failed(e) <= t))
+        .filter(|e| at.is_none_or(|t| failed(e) <= t))
         .max_by_key(|e| failed(e))
         .copied();
     if decision.is_none() && shape.is_none() {
+        let last_not_limit = mine
+            .iter()
+            .rev()
+            .find(|e| event(e, "recovery.decision") && not_limit(e))
+            .and_then(|e| e.get("why").and_then(Value::as_str));
+        let why = match last_not_limit {
+            Some(w) => format!("no usage limit: the last failure was not one ({w})"),
+            None => {
+                "nothing recorded for this session: no usage limit reached Quayflow (or the Mod was not running)".into()
+            }
+        };
         return json!({
             "session": session, "found": false, "outcome": "no_limit",
             "limit": null, "switchedTo": null, "retried": false, "availableAt": null,
-            "why": "nothing recorded for this session: no usage limit reached Quayflow (or the Mod was not running)",
+            "why": why,
         });
     }
     let from = decision.and_then(|d| d.get("from")).and_then(Value::as_str);
@@ -111,10 +149,7 @@ pub fn summarize(events: &[Value], labels: &HashMap<String, String>, session: &s
             Some("aborted" | "retried_locally")
         )
     };
-    let retry_failed = retry
-        && mine
-            .iter()
-            .any(|e| event(e, "failure.shape") && !not_a_failure(e) && failed(e) > ts(d));
+    let retry_failed = retry && shapes.iter().any(|e| !not_a_failure(e) && failed(e) > ts(d));
     let limit_reset = limit
         .as_ref()
         .and_then(|l| l.get("resetsAt").cloned())
@@ -280,6 +315,33 @@ mod tests {
         late["failedAt"] = json!(5);
         let v = summarize(&[real, decision(20, "S", true, true, None), late], &labels(), "S");
         assert_eq!(v["limit"]["window"], window_name("five_hour"), "{v}");
+    }
+
+    #[test]
+    fn a_failure_that_was_not_a_limit_is_not_reported_as_one() {
+        let mut no = decision(2, "S", false, false, None);
+        no["notLimit"] = json!(true);
+        no["why"] = json!("not a confirmed usage limit (20% 5h); Claude's own result stands");
+        let v = summarize(&[shape(1, "S"), no.clone()], &labels(), "S");
+        assert_eq!(v["outcome"], "no_limit", "{v}");
+        assert_eq!(v["found"], false);
+        assert!(v["availableAt"].is_null());
+        assert!(v["why"].as_str().unwrap().contains("not one"), "{v}");
+        // A recovered session that later meets another failure stays recovered.
+        let mut later = no.clone();
+        later["ts"] = json!(6);
+        let v = summarize(
+            &[shape(1, "S"), decision(2, "S", true, true, None), shape(5, "S"), later],
+            &labels(),
+            "S",
+        );
+        assert_eq!(v["outcome"], "recovered", "{v}");
+        // A cancelled request is not a failure the person met.
+        let mut aborted = shape(1, "S");
+        aborted["skipped"] = json!("aborted");
+        aborted["failedAt"] = json!(1);
+        let v = summarize(&[aborted], &labels(), "S");
+        assert_eq!(v["outcome"], "no_limit", "{v}");
     }
 
     #[test]

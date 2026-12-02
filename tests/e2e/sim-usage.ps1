@@ -103,7 +103,7 @@ try {
     New-Item -ItemType Directory -Force -Path (Join-Path $env:QUAYFLOW_HOME 'compat') | Out-Null
     '{"version":"9.9.9","checkedAt":0,"staticPass":true}' | Set-Content (Join-Path $env:QUAYFLOW_HOME 'compat\9.9.9.json')
     Sim @{
-        $TA = @{ uuid = 'uuid-a'; five_hour = 40; seven_day = 20; models = @(@{ name = 'Opus'; percent = 30; reset_s = 7200 }) }
+        $TA = @{ uuid = 'uuid-a'; five_hour = 40; seven_day = 20; models = @(@{ name = 'Opus'; percent = 30; reset_s = 432000 }) }
         $TB = @{ uuid = 'uuid-b'; five_hour = 10; seven_day = 5 }
         $TC = @{ uuid = 'uuid-c'; five_hour = 5; seven_day = 5 }
     }
