@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+- The engine no longer goes unreachable while it keeps running. A single failed incoming connection (for example a client that disconnected before the engine accepted it) closed the engine's listener for good. The engine kept the instance lock, so `quayflow status` reported "engine unreachable" and every `quayflow start` failed until the engine was stopped by hand. The engine now opens a new listener and writes the new port to `engine.json`, and the Mod and the CLI reconnect to it. When no listener opens, or the listener fails more than 5 times in a minute, the engine stops and releases the lock, so the next start runs a new one. The log records this as `http.listener_lost`, `http.reopened` and `http.reopen_failed`.
+
 ## [0.6.0] - 2026-12-02
 
 A week about to close is used up instead of lost; each usage window is judged on its own; a per-model weekly limit counts only for the sessions that use that model; a request that fails right after a switch is retried on the new account; `quayflow last` and recovery fixes from the review before this release.
