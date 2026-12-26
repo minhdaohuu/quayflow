@@ -20,14 +20,16 @@ export function ensureWatcher($: EngineInterface): void {
 /**
  * Draws the status line from the link and the last snapshot. Where the terminal draws
  * the prompt hint, the everyday line goes quietly after it; a line that needs the person
- * (and every line elsewhere) is the pinned status.
+ * (and every line elsewhere) is the pinned status. With the `statusLine` option on
+ * `warnings`, the everyday line is not drawn anywhere.
  */
 export async function paintStatus($: EngineInterface): Promise<void> {
   if (Q.headless) return
   const showUsage = Q.link.on ? await showUsageFigures($).catch(() => true) : true
   const p = statusParts(Q.link, Q.link.on ? Q.state : undefined, { width: Q.columns, showUsage, model: Q.model })
-  const quiet = Q.footer && !p.urgent ? p.text : undefined
-  uiStatus($, quiet ? undefined : p.text)
+  const text = Q.warningsOnly && !p.urgent ? undefined : p.text
+  const quiet = Q.footer && !p.urgent ? text : undefined
+  uiStatus($, quiet ? undefined : text)
   setHint($, quiet)
 }
 

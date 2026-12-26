@@ -18,6 +18,7 @@ import { renderPane } from './pane'
 import { paintStatus, refresh, startWatcher } from './watcher'
 
 export const register: Register = (on, options) => {
+  Q.warningsOnly = options?.statusLine === 'warnings'
   Q.usageDisplay = usageDisplayOption(options?.statusLineUsage)
   on('session.start', async ($, e, next) => {
     const started = await next(e)

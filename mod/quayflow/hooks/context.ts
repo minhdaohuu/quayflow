@@ -52,10 +52,13 @@ export const Q = {
   /** Repaints the status through a long-lived session handle (set by the watcher and session
    * start); a draw's own handle stops working once the draw returns. */
   repaint: undefined as (() => void) | undefined,
-  /** The text this session adds after the prompt hint (the everyday status line). */
-  hint: undefined as string | undefined,
+  /** The text this session adds after the prompt hint (the everyday status line); null until
+   * this module instance wrote it, as an earlier instance's text may still be in session state. */
+  hint: null as string | null | undefined,
   /** The terminal's width as the last `/quay` saw it; the status line is budgeted to it. */
   columns: undefined as number | undefined,
+  /** The `statusLine` option is `warnings`: only a line that needs the person is drawn. */
+  warningsOnly: false,
   /** The `statusLineUsage` option: whether the status line shows usage figures. */
   usageDisplay: 'auto' as UsageDisplay,
   /** The model of this session's last main-thread request, for the per-model weekly window. */

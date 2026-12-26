@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- Plugin option **Status line** (`statusLine`, in `/config`): `warnings` shows Quayflow's line under the prompt only when something needs you (a suggestion, a sign-in, paused automation, a warning, the engine off), for people whose own status line or dashboard already shows the live account. The default, `full`, keeps the line as it is.
+
 ### Fixed
 - The engine no longer goes unreachable while it keeps running. A single failed incoming connection (for example a client that disconnected before the engine accepted it) closed the engine's listener for good. The engine kept the instance lock, so `quayflow status` reported "engine unreachable" and every `quayflow start` failed until the engine was stopped by hand. The engine now opens a new listener and writes the new port to `engine.json`, and the Mod and the CLI reconnect to it. When no listener opens, or the listener fails more than 5 times in a minute, the engine stops and releases the lock, so the next start runs a new one. The log records this as `http.listener_lost`, `http.reopened` and `http.reopen_failed`.
 

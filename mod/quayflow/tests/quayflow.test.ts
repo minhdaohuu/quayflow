@@ -387,6 +387,37 @@ describe('interactive sessions', () => {
     await hint.unmount()
   })
 
+  test('statusLine = warnings: the everyday line is drawn nowhere; one that needs the person still is', { options: { statusLine: 'warnings' } }, async ($, on) => {
+    const calm = JSON.parse(JSON.stringify(STATE)) as typeof STATE
+    for (const e of calm.envs) (e as { suggestion: unknown }).suggestion = null
+    let state: unknown = calm
+    let events: unknown[] = []
+    const w = world(on, { routes: { '/v1/state': () => state, '/v1/events': () => ({ seq: STATE.seq + events.length, events }) } })
+    on('ui.render', { component: 'PromptHint' }, (_$, e) => {
+      const p = e.props as { hint: string; tail?: string }
+      return { type: 'Text', children: [`${p.hint}${p.tail ?? ''}`] } as never
+    })
+    await start($, w, true)
+    const pinned = () => w.ui.filter(u => u.kind === 'ui.status').pop()?.text
+    // Not pinned before the terminal draws its prompt hint, nor on a surface that never does.
+    expect(pinned()).toBeUndefined()
+    const HINT = { plugin: 'quayflow', surface: 'terminal', component: 'PromptHint', props: { isDraft: false, isWorking: false, hint: '? for shortcuts' } } as const
+    let hint = await $.ui.mount(HINT)
+    await w.clock.advance(10)
+    await w.clock.settle()
+    await hint.unmount()
+    hint = await $.ui.mount(HINT)
+    expect(JSON.stringify(await hint.drawn())).toContain('? for shortcuts')
+    expect(JSON.stringify(await hint.drawn())).not.toContain('Quayflow')
+    expect(pinned()).toBeUndefined()
+    state = STATE
+    events = [{ seq: STATE.seq + 1, ts: 1_799_999_960_000, kind: 'usage', env: 'default' }]
+    await w.clock.advance(31_000)
+    await w.clock.settle()
+    expect(pinned()).toBe('Quayflow · work · Suggest · 5h 91% · 7d 40% | personal suggested')
+    await hint.unmount()
+  })
+
   test('a session opened before setup notices the engine once it runs, without starting it', async ($, on) => {
     const w = world(on, { down: true, start: 'no_consent' })
     await start($, w, true)

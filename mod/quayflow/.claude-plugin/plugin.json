@@ -7,6 +7,13 @@
   "license": "MIT",
   "types": "./types/index.d.ts",
   "userConfig": {
+    "statusLine": {
+      "type": "string",
+      "title": "Status line",
+      "description": "full: always show Quayflow's line under the prompt; warnings: show it only when something needs you, such as a sign-in, a suggestion or paused automation.",
+      "options": ["full", "warnings"],
+      "default": "full"
+    },
     "statusLineUsage": {
       "type": "string",
       "title": "Status line usage figures",
